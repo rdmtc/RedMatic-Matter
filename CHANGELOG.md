@@ -5,7 +5,7 @@ Notable changes to redmatic-matter. Format follows
 user-visible change and the reason, not the commit list (the release notes
 append commits automatically).
 
-## Unreleased
+## 1.1.0 — 2026-11-30
 
 **Release-Notes (Deutsch).** Auf openccu-lite bringt der Homematic-Node die
 Alarmbereiche der Alarmanlage und die Systemvariablen und Programme der Logik
