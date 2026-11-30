@@ -100,6 +100,48 @@ Was welcher Controller davon darstellt (Apple Home zeigt zum Beispiel keine
 Druck- und Durchflusssensoren und keine Ventile), steht nach der
 Hardware-Prüfung in `device-support.md`.
 
+### openccu-lite: Alarmanlage, Systemvariablen und Programme
+
+Nur auf openccu-lite: Die Alarmanlage (Addon „Alarm“) und die Logik
+(Addon „Logic“) bringen ihre Alarmbereiche, Systemvariablen und Programme als
+Geräte eigener Schnittstellen mit. node-red-contrib-ccu ab 4.14 reicht sie
+weiter, und sie stehen in der Geräteliste wie jedes andere Gerät – nichts
+erscheint, bevor es angehakt ist.
+
+- **Alarmbereich:** Matter kennt keine Alarmzentrale. Ein Bereich wird zu
+  einem **Türschloss „<Bereich> Vollschutz“**: Abschließen schärft den
+  Bereich mit Vollschutz, Aufschließen schaltet ihn unscharf. Ein zweites
+  Schloss **„<Bereich> Hüllschutz“** lässt sich in der Liste zuschalten.
+  Ein Schloss ist nur verriegelt, solange sein Bereich auf dieser Stufe scharf
+  ist (auch während Eingangsverzögerung und Alarm). Während der
+  Ausgangsverzögerung meldet es „nicht vollständig verriegelt“ – einen Zustand
+  „wird verriegelt“ hat Matter nicht. Dazu kommt ein **Kontaktsensor
+  „<Bereich> Alarm“**, der offen ist, solange der Alarm ausgelöst ist; er
+  eignet sich für Automationen und Mitteilungen. Die Controller behandeln
+  Schlösser als Sicherheitsgeräte: Apple Home will zum Aufschließen ein
+  entsperrtes iPhone, Google und Alexa fragen nach einer PIN, und
+  „alles aus“ fasst kein Schloss an.
+- **Abgelehnt:** Die Alarmanlage nimmt Scharf/Unscharf über lite-rpc nur an,
+  wenn im Bereich der Schalter **„Scharf/Unscharf über lite-rpc erlauben“**
+  an ist (Alarm-Addon: Bereiche → der Bereich). Ist er aus, die Sensoren
+  nicht bereit oder der Bereich auf der anderen Stufe scharf, bekommt der
+  Controller einen Fehler zurück und das Schloss bleibt, wie es war. Ein
+  Stufenwechsel geht nur über Unscharf. Der Node zeigt den Grund im Status
+  (z.&nbsp;B. `refused: lite-rpc switch off`), und das Log nennt den Schalter
+  und wo er steht. Panik, Stummschalten und Quittieren gibt es über Matter
+  nicht.
+- **Systemvariablen:** Logikwert → Steckdose (schaltbar) oder, zur Auswahl in
+  der Liste, Kontakt- bzw. Belegungssensor. Eine schreibgeschützte Variable
+  ist nur als Sensor wählbar. Eine Zahl wird zum Sensor, wenn ihre Einheit
+  passt (°C, %, lux, hPa); sonst gibt es keine Entsprechung. Eine Werteliste
+  bekommt eine Steckdose je Eintrag: Einschalten wählt den Eintrag, und der
+  gewählte bleibt an. Zeichenketten werden nicht abgebildet.
+- **Programme:** eine Steckdose „<Programm>“, die beim Einschalten das
+  Programm startet (wie „Start“ in der CCU: das erste _Dann_ ohne die
+  Bedingungen) und nach etwa einer Sekunde wieder ausgeht. Eine zweite
+  Steckdose „<Programm> aktiv“ schaltet das Programm aktiv oder inaktiv; sie
+  lässt sich in der Liste zuschalten.
+
 ## Universal-Node: Nachrichtenformat
 
 `msg.topic = <Index>/<Cluster>/<Attribut>` mit den Namen von matter.js,

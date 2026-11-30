@@ -313,6 +313,22 @@
     KeyMatic → Türschloss, Taster und Fernbedienungen → Generic Switch (kurz/lang/doppelt). Garagentore und
     Bewässerung bleiben auf RedMatic-HomeKit, Energiemessung folgt nach 1.0.0. Unbekannte Geräte stehen grau in der
     Liste mit ihren Kanaltypen – bitte als Issue melden.</p>
+    <h3>openccu-lite: Alarmanlage und Logik</h3>
+    <p>Alarmbereich → Türschloss „Vollschutz“ (Abschließen = scharf, Aufschließen = unscharf), optional ein zweites
+    Schloss „Hüllschutz“, dazu ein Kontaktsensor „Alarm“ (offen, solange der Alarm ausgelöst ist). Die Alarmanlage
+    nimmt Scharf/Unscharf nur an, wenn im Bereich <i>Scharf/Unscharf über lite-rpc erlauben</i> an ist
+    (Alarm-Addon: Bereiche → der Bereich); sonst, bei nicht bereiten Sensoren oder auf der anderen Stufe scharf
+    lehnt sie ab: der Controller bekommt einen Fehler, der Status nennt den Grund (z.&nbsp;B.
+    <code>refused: lite-rpc switch off</code>).</p>
+    <p>Systemvariablen: Logikwert → Steckdose oder (Typ-Auswahl) Kontakt-/Belegungssensor; Zahl → Sensor, wenn die
+    Einheit passt (°C, %, lux, hPa); Werteliste → eine Steckdose je Eintrag; Zeichenkette → nichts. Programme →
+    Steckdose, die das Programm startet (erstes <i>Dann</i>) und nach einer Sekunde wieder ausgeht, optional eine
+    Steckdose „aktiv“.</p>
+    <p lang="en"><i>alarm area → door lock "Vollschutz" (full; lock = arm, unlock = disarm), optional "Hüllschutz"
+    (perimeter), and a contact sensor "Alarm" (open while triggered); a refusal (switch "Allow arming and disarming
+    over lite-rpc" off, not ready, armed at the other level) fails the command and shows in the status. Variables:
+    boolean → plug or contact/occupancy sensor, number → sensor for °C, %, lux, hPa, list → a plug per entry.
+    Programs → a momentary plug that runs the first "then", optional "active" plug.</i></p>
     <h3>Hinweise</h3>
     <p>Gerätenamen kommen von der CCU (Kanalnamen für Kanäle, maximal 32 Zeichen). Apple Home übernimmt den Namen
     nur beim Hinzufügen und behält danach seinen eigenen; andere Controller folgen Umbenennungen. Endpunkte behalten

@@ -61,3 +61,23 @@ test('the node publishes when all interfaces and the Metadata stream are connect
     assert.equal(published, 1);
     await RED.close(node, true);
 });
+
+test('a refused alarm command shows in the status until that endpoint succeeds', async () => {
+    const node = RED.instantiate('redmatic-matter-homematic-devices', {
+        id: 'hm2',
+        ccuConfig: 'ccu1',
+        bridgeConfig: 'hmbridge',
+        devices: {},
+    });
+    node.detail = '3 endpoints';
+    assert.equal(node.statusDetail(), '3 endpoints');
+    node.setNotice('area-haus:1:Full', 'refused: lite-rpc switch off');
+    assert.equal(node.statusDetail(), 'refused: lite-rpc switch off');
+    node.setNotice('area-garten:1:Full', 'refused: armed at the other level');
+    assert.equal(node.statusDetail(), 'refused: armed at the other level', 'the newest refusal');
+    node.setNotice('area-garten:1:Full', null);
+    assert.equal(node.statusDetail(), 'refused: lite-rpc switch off');
+    node.setNotice('area-haus:1:Full', null);
+    assert.equal(node.statusDetail(), '3 endpoints');
+    await RED.close(node, true);
+});

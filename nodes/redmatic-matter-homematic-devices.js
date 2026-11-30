@@ -55,7 +55,9 @@ module.exports = function (RED) {
 
             // the bridge must not go online before our endpoints exist (D-8)
             this.releaseHold = this.bridge.hold('homematic ' + this.id);
-            this.untrack = trackBridge(this, this.bridge, () => this.detail);
+            // the last refusal of an alarm area's command, shown until a command of that endpoint succeeds
+            this.notices = new Map();
+            this.untrack = trackBridge(this, this.bridge, () => this.statusDetail());
             this.detail = 'waiting for ccu';
             this.ccu.register(this);
 
@@ -176,6 +178,7 @@ module.exports = function (RED) {
                         ccu: this.ccu,
                         bridge: this.bridge,
                         log: (level, m) => this.logAt(level, m),
+                        notice: (endpoint, text) => this.setNotice(endpoint, text),
                     });
                     hm.start();
                     this.homematicDevices.set(address, hm);
@@ -201,6 +204,24 @@ module.exports = function (RED) {
                     this.bridge.removeDevice(device.id, {erase: true});
                 }
             }
+        }
+
+        /** remember (text) or clear (null) the refusal of an endpoint's command and update the status */
+        setNotice(endpoint, text) {
+            if (text) {
+                this.notices.delete(endpoint);
+                this.notices.set(endpoint, text);
+            } else if (!this.notices.delete(endpoint)) {
+                return;
+            }
+
+            this.untrack.update();
+        }
+
+        /** the status suffix: the newest refusal, else what the node is doing */
+        statusDetail() {
+            const texts = [...this.notices.values()];
+            return texts.length > 0 ? texts.at(-1) : this.detail;
         }
 
         /** does an endpoint owner id look like a channel address of this CCU (not a Node-RED node id)? */

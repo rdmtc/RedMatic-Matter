@@ -14,6 +14,7 @@
    saturation 0..254, colour temperature in mireds. */
 
 const roles = require('./roles');
+const addons = require('./addons');
 const {stateDatapoint} = require('./state-source');
 
 /** editor choices per role (first = default) */
@@ -162,6 +163,14 @@ function plan(device, ccu, iface, options = {}, channelModes = {}) {
         result.options.push('Battery');
     }
 
+    // openccu-lite's alarm areas, Logic variables and programs: their own mapping (lib/addons.js)
+    if (addons.handles(device)) {
+        addons.endpoints(result, {device, ccu, iface, options, base: endpointBase, convert});
+        result.keyCount = 0;
+        result.supported = result.endpoints.length > 0;
+        return result;
+    }
+
     const ctx = {iface, dp, read, device, plan: result, options, deviceOptions};
     let keyCount = 0;
     for (const c of usable) {
@@ -224,20 +233,9 @@ function plan(device, ccu, iface, options = {}, channelModes = {}) {
     return result;
 }
 
-/**
- * Endpoint plans of one channel. Each plan:
- *   {address, index, role, name, type, typeOptions, state, dropdowns,
- *    deviceOptions, subscriptions: [{datapoint, cache, change, stable, handler}],
- *    writes: [{cluster, attribute, handler}], commands: [{command, handler}]}
- * `handler(value, msg, api)` of a subscription returns an attribute patch or
- * null; `handler(value, meta, api)` of a write / command returns an array of
- * {address, datapoint, value} (or a {defer} instruction, see hm-device.js).
- */
-function endpointsFor(c, ctx) {
-    const {dp, read, options, plan: p} = ctx;
-    const d = c.datapoints;
-    const deviceOn = (name) => !opt(options, p.address + ':' + name).disabled;
-    const base = (type, extra = {}) => ({
+/** an empty endpoint plan for channel c (see endpointsFor) */
+function endpointBase(c, type, extra = {}) {
+    return {
         address: c.address,
         index: c.index,
         role: c.role,
@@ -253,7 +251,25 @@ function endpointsFor(c, ctx) {
         writes: [],
         commands: [],
         ...extra,
-    });
+    };
+}
+
+/**
+ * Endpoint plans of one channel. Each plan:
+ *   {address, index, role, name, type, typeOptions, state, dropdowns,
+ *    deviceOptions, subscriptions: [{datapoint, cache, change, stable, handler}],
+ *    writes: [{cluster, attribute, handler}], commands: [{command, handler}]}
+ * `handler(value, msg, api)` of a subscription returns an attribute patch or
+ * null; `handler(value, meta, api)` of a write / command returns an array of
+ * {address, datapoint, value} (or a {defer} instruction, see hm-device.js);
+ * a command handler may return {confirm: writes, refusal(error)} instead: the
+ * writes are awaited and a refused one fails the Matter command.
+ */
+function endpointsFor(c, ctx) {
+    const {dp, read, options, plan: p} = ctx;
+    const d = c.datapoints;
+    const deviceOn = (name) => !opt(options, p.address + ':' + name).disabled;
+    const base = (type, extra = {}) => endpointBase(c, type, extra);
 
     switch (c.role) {
         case 'switch':
@@ -864,6 +880,7 @@ module.exports = {
     isDefaultChannelName,
     maintenancePlan,
     endpointsFor,
+    endpointBase,
     isOptIn,
     enumIndex,
     convert,

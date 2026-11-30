@@ -5,6 +5,34 @@ Notable changes to redmatic-matter. Format follows
 user-visible change and the reason, not the commit list (the release notes
 append commits automatically).
 
+## Unreleased
+
+**Release-Notes (Deutsch).** Auf openccu-lite bringt der Homematic-Node die
+Alarmbereiche der Alarmanlage und die Systemvariablen und Programme der Logik
+nach Matter, wenn sie in der Liste angehakt sind. Ein Alarmbereich wird zum
+Türschloss „Vollschutz“ (Abschließen = scharf, Aufschließen = unscharf),
+optional „Hüllschutz“, und zu einem Kontaktsensor „Alarm“, der offen ist,
+solange der Alarm ausgelöst ist. Lehnt die Alarmanlage ab – der Schalter
+„Scharf/Unscharf über lite-rpc erlauben“ ist aus, die Sensoren sind nicht
+bereit, oder der Bereich ist auf der anderen Stufe scharf –, bekommt der
+Controller einen Fehler, das Schloss bleibt, und der Status des Nodes nennt
+den Grund. Systemvariablen werden zu Steckdosen oder Sensoren (Logikwert,
+Zahl mit °C, %, lux oder hPa, eine Steckdose je Eintrag einer Werteliste),
+Programme zu einer Steckdose, die das Programm startet und wieder ausgeht,
+optional zu einer Steckdose „aktiv“.
+
+**Release notes (English summary).** On openccu-lite the homematic node
+brings the alarm system's areas and the logic's system variables and programs
+to Matter when they are ticked in the list. An alarm area becomes a door lock
+"Vollschutz" (lock = arm, unlock = disarm), optionally "Hüllschutz", and a
+contact sensor "Alarm" that is open while the alarm is triggered. When the
+alarm system refuses – the switch "Allow arming and disarming over lite-rpc"
+is off, the sensors are not ready, or the area is armed at the other level –
+the controller gets an error, the lock stays, and the node's status names the
+reason. System variables become plugs or sensors (boolean, a number in °C, %,
+lux or hPa, a plug per entry of a value list), programs a plug that starts
+the program and turns off again, optionally an "active" plug.
+
 ## 1.0.3 — 2026-11-27
 
 **Release-Notes (Deutsch).** Bei den Homematic-Thermostaten HM-CC-RT-DN,

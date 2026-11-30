@@ -12,24 +12,35 @@
    - key channels drive GenericSwitch endpoints (a PRESS_LONG stream is one
      long press), and HmIP keys are declared "in use" via reportValueUsage so
      the CCU forwards their presses at all;
-   - the maintenance channel feeds battery (PowerSource) and reachability. */
+   - the maintenance channel feeds battery (PowerSource) and reachability;
+   - a command whose handler asks for confirmation ({confirm, refusal}: an
+     alarm area's lock) awaits its writes and answers the controller with
+     the outcome; a refusal fails the Matter command and goes to `notice`. */
 
 const mapping = require('./mapping');
 
 const DEFER_ON_MS = 500;
 const LONG_PRESS_GAP_MS = 1500;
+const CONFIRM_TIMEOUT_MS = 10000;
 
 class HomematicDevice {
     /**
      * @param {object} p  plan from mapping.plan()
-     * @param {object} deps  {ccu, bridge, log(level, message), timing}
+     * @param {object} deps  {ccu, bridge, log(level, message), notice(address, text|null), timing}
      */
-    constructor(p, {ccu, bridge, log = () => {}, timing = {}}) {
+    constructor(p, {ccu, bridge, log = () => {}, notice = () => {}, timing = {}}) {
         this.plan = p;
         this.ccu = ccu;
         this.bridge = bridge;
         this.log = log;
-        this.timing = {deferOn: DEFER_ON_MS, longPressGap: LONG_PRESS_GAP_MS, reportValueUsageRetry: 30000, ...timing};
+        this.notice = notice;
+        this.timing = {
+            deferOn: DEFER_ON_MS,
+            longPressGap: LONG_PRESS_GAP_MS,
+            reportValueUsageRetry: 30000,
+            confirm: CONFIRM_TIMEOUT_MS,
+            ...timing,
+        };
         this.subscriptions = [];
         this.timers = new Map();
         this.memory = new Map();
@@ -148,6 +159,11 @@ class HomematicDevice {
                     return;
                 }
 
+                if (result && result.confirm) {
+                    // the returned promise is what the controller's command waits for (commands.js)
+                    return this.confirm(e, command, result);
+                }
+
                 this.execute(e, result);
             });
         }
@@ -170,6 +186,43 @@ class HomematicDevice {
         }
 
         this.writeAll(result);
+    }
+
+    /**
+     * Writes a controller waits for: each a setValue whose fault comes back.
+     * A refusal is logged, shown through `notice` and rethrown with the Matter
+     * status the endpoint's `refusal(error)` chose.
+     */
+    async confirm(e, command, {confirm: writes, refusal}) {
+        for (const w of writes) {
+            const datapointName = this.plan.iface + '.' + w.address + '.' + w.datapoint;
+            this.log('debug', 'setValue ' + datapointName + ' ' + JSON.stringify(w.value) + ' (confirmed)');
+            try {
+                await this.withTimeout(
+                    this.ccu.methodCall(this.plan.iface, 'setValue', [w.address, w.datapoint, w.value]),
+                    this.timing.confirm,
+                );
+            } catch (error) {
+                const refused = refusal
+                    ? refusal(error)
+                    : {status: 'error', text: error.message, log: command + ' failed: ' + error.message};
+                this.log('warn', refused.log || refused.text);
+                this.notice(e.address, refused.status);
+                const failure = new Error(refused.text);
+                failure.matterStatus = refused.matterStatus;
+                throw failure;
+            }
+        }
+
+        this.notice(e.address, null);
+    }
+
+    withTimeout(promise, ms) {
+        let timer;
+        const timeout = new Promise((resolve, reject) => {
+            timer = setTimeout(() => reject(new Error('no answer within ' + ms / 1000 + ' s')), ms);
+        });
+        return Promise.race([Promise.resolve(promise), timeout]).finally(() => clearTimeout(timer));
     }
 
     writeAll(writes) {
@@ -354,4 +407,4 @@ class HomematicDevice {
     }
 }
 
-module.exports = {HomematicDevice, DEFER_ON_MS, LONG_PRESS_GAP_MS};
+module.exports = {HomematicDevice, DEFER_ON_MS, LONG_PRESS_GAP_MS, CONFIRM_TIMEOUT_MS};

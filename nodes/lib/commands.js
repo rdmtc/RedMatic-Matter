@@ -14,12 +14,18 @@
    (the pattern matter.js' own behaviours use): the default command
    implementations write state synchronously and throw "Cannot lock ...
    synchronously" when a `set()` of ours — a CCU event a few milliseconds
-   earlier — still holds the lock. */
+   earlier — still holds the lock.
+
+   A handler that returns a promise owns the command (an alarm area's lock,
+   task 19): the override waits for it instead of running matter.js' default,
+   which would set the lock state at once, and a rejection answers the
+   controller with a Matter status error (the attribute stays as it was). */
 
 const {DoorLockServer: BaseDoorLockServer} = require('@matter/main/behaviors/door-lock');
 const {WindowCoveringServer: BaseWindowCoveringServer} = require('@matter/main/behaviors/window-covering');
 const {ThermostatServer: BaseThermostatServer} = require('@matter/main/behaviors/thermostat');
 const {IdentifyServer: BaseIdentifyServer} = require('@matter/main/behaviors/identify');
+const {StatusResponseError, StatusCode} = require('@matter/main/types');
 
 const handlers = new WeakMap();
 
@@ -35,12 +41,35 @@ function notify(behavior, command, request) {
     const fn = handlers.get(behavior.endpoint);
     if (fn) {
         try {
-            fn(command, request === undefined ? {} : request, behavior.context);
+            return fn(command, request === undefined ? {} : request, behavior.context);
         } catch (error) {
             // a failing handler must not break the Matter transaction
             console.error('redmatic-matter command handler failed: ' + error.message);
         }
     }
+
+    return undefined;
+}
+
+/**
+ * Notify the handler; true when it took the command over (returned a
+ * promise) and that promise resolved. A rejection becomes the controller's
+ * answer: a StatusResponseError with the error's `matterStatus` (FAILURE
+ * when it has none).
+ */
+async function handled(behavior, command, request) {
+    const result = notify(behavior, command, request);
+    if (!result || typeof result.then !== 'function') {
+        return false;
+    }
+
+    try {
+        await result;
+    } catch (error) {
+        throw new StatusResponseError(error.message, error.matterStatus || StatusCode.Failure);
+    }
+
+    return true;
 }
 
 /** wait for the state lock instead of letting the default implementation fail synchronously */
@@ -52,13 +81,19 @@ async function lock(behavior) {
 
 class DoorLockServer extends BaseDoorLockServer.with() {
     async lockDoor(request) {
-        notify(this, 'doorLock/lockDoor', request);
+        if (await handled(this, 'doorLock/lockDoor', request)) {
+            return undefined;
+        }
+
         await lock(this);
         return super.lockDoor(request);
     }
 
     async unlockDoor(request) {
-        notify(this, 'doorLock/unlockDoor', request);
+        if (await handled(this, 'doorLock/unlockDoor', request)) {
+            return undefined;
+        }
+
         await lock(this);
         return super.unlockDoor(request);
     }

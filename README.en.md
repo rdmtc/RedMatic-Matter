@@ -97,6 +97,44 @@ What each controller renders (Apple Home for example shows no pressure and
 flow sensors and no valves) will be recorded in `device-support.md` after
 the hardware verification.
 
+### openccu-lite: alarm system, system variables and programs
+
+On openccu-lite only: the alarm system (the "Alarm" addon) and the logic
+(the "Logic" addon) offer their alarm areas, system variables and programs as
+devices of interfaces of their own. node-red-contrib-ccu 4.14 or later passes
+them on, and they are listed like any other device – nothing appears before
+it is ticked.
+
+- **Alarm area:** Matter has no alarm panel. An area becomes a **door lock
+  "<area> Vollschutz"** (full protection): locking arms the area at full
+  protection, unlocking disarms it. A second lock **"<area> Hüllschutz"**
+  (perimeter) can be added in the list. A lock is locked only while its area
+  is armed at that level (entry delay and alarm included). During the exit
+  delay it reports "not fully locked" – Matter has no "locking" state. A
+  **contact sensor "<area> Alarm"** is open while the alarm is triggered; use
+  it for automations and notifications. The controllers treat locks as
+  security devices: Apple Home asks for an unlocked iPhone to unlock, Google
+  and Alexa ask for a PIN, and "turn everything off" leaves locks alone.
+- **Refused:** the alarm system takes arming and disarming over lite-rpc only
+  when the area's switch **"Allow arming and disarming over lite-rpc"**
+  ("Scharf/Unscharf über lite-rpc erlauben"; alarm addon: areas → the area)
+  is on. When it is off, the sensors are not ready, or the area is armed at
+  the other level, the controller gets an error back and the lock stays as it
+  was. A level change goes through disarmed. The node shows the reason in its
+  status (e.g. `refused: lite-rpc switch off`), and the log names the switch
+  and where to find it. Panic, silence and acknowledge are not offered over
+  Matter.
+- **System variables:** a boolean → a plug (switchable) or, chosen in the
+  list, a contact or occupancy sensor; a read-only variable can only be a
+  sensor. A number becomes a sensor when its unit fits (°C, %, lux, hPa);
+  otherwise it has no equivalent. A value list gets one plug per entry:
+  switching one on selects that entry, and the selected one stays on. Strings
+  are not mapped.
+- **Programs:** a plug "<program>" that starts the program when switched on
+  (like the CCU's "Start": the first _then_ without the conditions) and turns
+  off again after about a second. A second plug "<program> aktiv" switches the
+  program active or inactive; it can be added in the list.
+
 ## Universal node: message format
 
 `msg.topic = <index>/<cluster>/<attribute>` with matter.js' names,
