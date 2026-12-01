@@ -5,7 +5,7 @@ Notable changes to redmatic-matter. Format follows
 user-visible change and the reason, not the commit list (the release notes
 append commits automatically).
 
-## Unreleased
+## 1.2.1 — 2026-12-01
 
 **Release-Notes (Deutsch).** Der Homematic-Node liest beim Start die
 aktuellen Werte der Geräte aus der CCU, statt sich allein auf den Werte-Cache
