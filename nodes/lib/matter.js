@@ -700,6 +700,28 @@ class MatterBridge extends EventEmitter {
         }
     }
 
+    /**
+     * Store what is kept in memory between the hourly writes (the CASE
+     * resumption records, the operational-hours counter). Node-RED exits on
+     * SIGTERM without closing the ServerNode, so matter.js' own offline hooks
+     * do not run then; the bridge node calls this from its close handler.
+     */
+    persist() {
+        return this.enqueue(async () => {
+            if (!this.server) {
+                return;
+            }
+
+            try {
+                await this.resumption?.flush();
+                const {OperationalHoursServer} = this.lib.persistence;
+                await this.server.act((agent) => agent.get(OperationalHoursServer).storeOperationalHoursNow());
+            } catch (error) {
+                this.log('warn', 'storing the session state failed: ' + describeError(error));
+            }
+        });
+    }
+
     /** stop the ServerNode; the storage stays */
     stop() {
         clearTimeout(this.startTimer);

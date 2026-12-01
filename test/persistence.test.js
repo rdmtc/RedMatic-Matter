@@ -225,3 +225,21 @@ test('volatileType keeps the behaviour ids and caches its types', () => {
 
     assert.ok(built.type.behaviors.thermostat.supervisor.persistentKeys().size > 0, 'the original still persists');
 });
+
+test('persist() stores the pending resumption records and the counter, the node stays online', async () => {
+    const bridge = createBridge();
+    bridge.device({ownerId: 'PER0000001:1', type: 'onOffPlugInUnit', label: 'Plug'});
+    await bridge.start();
+    const storage = bridge.server.env.get(bridge.lib.protocol.SessionManager).context.storage;
+    await storage.set('resumptionRecords', [{nodeId: 9}]);
+    await tick(30);
+    assert.deepEqual(stored(bridge, 'sessions.resumptionRecords'), []);
+    assert.deepEqual(stored(bridge, 'totalOperationalHoursCounter'), []);
+
+    await bridge.persist();
+    await tick(30);
+    assert.deepEqual(JSON.parse(read(bridge, 'sessions.resumptionRecords')), [{nodeId: 9}]);
+    assert.ok(Number(read(bridge, 'root.generalDiagnostics.totalOperationalHoursCounter')) > 0, 'the counter');
+    assert.equal(bridge.state, 'online');
+    assert.equal(bridge.resumption.pending, false);
+});

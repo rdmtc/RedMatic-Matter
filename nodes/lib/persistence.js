@@ -52,6 +52,14 @@ class OperationalHoursServer extends GeneralDiagnosticsServer {
         ).start();
     }
 
+    /** store the counter now (Node-RED stopping); waits for the state lock, which matter.js' shutdown may hold */
+    async storeOperationalHoursNow() {
+        const {transaction} = this.context;
+        await transaction.addResources(this);
+        await transaction.begin();
+        this.storeOperationalHours();
+    }
+
     storeOperationalHours() {
         const internal = this.internal;
         const now = Time.nowMs;

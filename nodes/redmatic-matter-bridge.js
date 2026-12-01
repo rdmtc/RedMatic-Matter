@@ -144,7 +144,11 @@ module.exports = function (RED) {
                     return;
                 }
 
-                done();
+                // a redeploy or Node-RED stopping: the node stays up or the process exits without closing it
+                this.bridge
+                    .persist()
+                    .catch((error) => this.warn('persist failed: ' + error.message))
+                    .then(() => done());
             });
         }
     }

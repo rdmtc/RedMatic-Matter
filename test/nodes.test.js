@@ -288,7 +288,14 @@ test('a redeploy with unchanged settings keeps the Matter node, a port change re
     RED.instantiate('redmatic-matter-switch', {id: 'swb', bridgeConfig: bridgeNode.id, name: 'B'});
     await bridgeNode.bridge.start();
     const running = bridgeNode.bridge;
+    let persisted = 0;
+    const persist = running.persist.bind(running);
+    running.persist = () => {
+        persisted += 1;
+        return persist();
+    };
     await RED.close(bridgeNode, false);
+    assert.equal(persisted, 1, 'a close without removal stores the in-memory session state');
     const same = RED.instantiate('redmatic-matter-bridge', {
         id: bridgeNode.id,
         name: running.options.name,

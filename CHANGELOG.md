@@ -48,6 +48,8 @@ until the device reported again.
   hourly and when the bridge stops, instead of on every new session. A record
   lost in a crash only means that controller's first connection afterwards is
   a full handshake instead of a resumption; pairings are not affected.
+  When Node-RED stops or redeploys, the bridge node stores both first:
+  Node-RED often exited before matter.js had finished its own shutdown.
 - **homematic** node: the bridged states (on/off, level, setpoint, position
   and the rest) are no longer persisted - one file write per state change.
   The node sets them from the CCU at every start. The generic nodes, whose
