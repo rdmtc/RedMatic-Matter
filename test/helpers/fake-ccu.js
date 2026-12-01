@@ -15,10 +15,8 @@ class FakeCcu {
         this.paramsetDescriptions = {};
         this.subscriptions = [];
         this.setCalls = [];
-        /** getParamset calls; `current` holds what they answer, `readGate` (a promise) delays them */
+        /** read calls to the CCU (getParamset, getValue): the node must make none for its start values */
         this.reads = [];
-        this.current = {};
-        this.readGate = null;
         this.users = {};
         this.nextId = 1;
     }
@@ -56,6 +54,16 @@ class FakeCcu {
 
     unsubscribe(id) {
         this.subscriptions = this.subscriptions.filter((s) => s.id !== id);
+    }
+
+    /** the connection's picture of a value arriving after the subscribe (ReGa getValues, the state store) */
+    deliverCached(datapointName, entry) {
+        this.values[datapointName] = entry;
+        for (const s of this.subscriptions) {
+            if (s.filter.cache && s.filter.datapointName === datapointName) {
+                s.callback({datapointName, ...entry, cache: true, change: false});
+            }
+        }
     }
 
     /** simulate an event from the CCU */
@@ -105,11 +113,9 @@ class FakeCcu {
     }
 
     methodCall(iface, method, params) {
-        if (method === 'getParamset') {
-            // the CCU's own current values (`current`: channel address -> VALUES), not the cache
-            this.reads.push({iface, address: params[0], paramset: params[1]});
-            const values = (this.current && this.current[params[0]]) || {};
-            return this.readGate ? this.readGate.then(() => values) : Promise.resolve(values);
+        if (method === 'getParamset' || method === 'getValue') {
+            this.reads.push({iface, method, address: params[0], paramset: params[1]});
+            return Promise.resolve({});
         }
 
         this.setCalls.push({iface, method, params});

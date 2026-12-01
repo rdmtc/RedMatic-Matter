@@ -5,7 +5,51 @@ Notable changes to redmatic-matter. Format follows
 user-visible change and the reason, not the commit list (the release notes
 append commits automatically).
 
-## 1.2.1 — 2026-12-01
+## Unreleased
+
+**Release-Notes (Deutsch).** Der Homematic-Node liest beim Start keine Werte
+mehr aus der CCU. 1.2.1 hatte dafür jeden Kanal mit `getParamset` abgefragt;
+eine solche Abfrage kann bei Funkgeräten Funkverkehr auslösen, bei jedem
+Start und für jedes Gerät. 1.2.1 wurde deshalb zurückgezogen. Die Startwerte
+kommen jetzt wieder ausschließlich aus dem Werte-Cache der CCU-Verbindung,
+wie bei RedMatic-HomeKit: auf einer CCU3/OpenCCU aus dem, was die CCU selbst
+gespeichert hat, auf openccu-lite aus dem Zustandsspeicher des Systems. Der
+Node selbst fragt kein Gerät ab. Erhalten bleibt aus 1.2.1, dass Werte, die
+die CCU als Text liefert (`"false"`, `"20.0"`), nach ihrem Typ gelesen werden
+– die virtuellen Heizungsgruppen melden also keine leere Batterie mehr. Die
+veraltete Solltemperatur der Heizungsgruppen auf openccu-lite wird im System
+selbst behoben und kommt mit einer seiner nächsten Versionen.
+
+**Release notes (English summary).** The homematic node no longer reads
+values from the CCU at start. 1.2.1 asked every channel with `getParamset`
+for that; such a read can cause radio traffic for radio devices, at every
+start and for every device. 1.2.1 was withdrawn for that reason. The start
+values come from the CCU connection's value cache alone again, as in
+RedMatic-HomeKit: on a CCU3/OpenCCU from what the CCU itself has stored, on
+openccu-lite from the system's state store. The node itself asks no device.
+What stays from 1.2.1: values the CCU sends as text (`"false"`, `"20.0"`) are
+read by their type, so the virtual heating groups no longer report an empty
+battery. The heating groups' stale setpoint on openccu-lite is fixed in the
+system itself and comes with one of its next versions.
+
+### Fixed
+
+- **homematic** node: the read of every bridged channel at start
+  (`getParamset VALUES`, added in 1.2.1) is removed. A `getParamset` on a
+  radio device can make the CCU talk to the device; the node must not cause
+  that at every start. Start values are the cached ones the
+  `ccu-connection` delivers on subscribing, and the picture it delivers once
+  it has it (ReGa's values on a CCU3/OpenCCU, the state store on
+  openccu-lite). A value an event brought is only replaced by a cached one
+  that is newer than the event.
+
+### Unchanged from 1.2.1
+
+- **homematic** node: values the CCU sends as strings are cast to their
+  paramset type (BOOL, ACTION, FLOAT, INTEGER, ENUM) before they reach the
+  mapping, cached values and events alike.
+
+## 1.2.1 — 2026-12-01 (withdrawn)
 
 **Release-Notes (Deutsch).** Der Homematic-Node liest beim Start die
 aktuellen Werte der Geräte aus der CCU, statt sich allein auf den Werte-Cache

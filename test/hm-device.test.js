@@ -18,10 +18,8 @@ after(async () => {
 });
 
 /** a bridge with one Homematic device (all channels enabled) */
-async function setup(type, {options = {}, values = {}, timing = {}, channelNames, iface, current, readGate} = {}) {
+async function setup(type, {options = {}, values = {}, timing = {}, channelNames, iface} = {}) {
     const ccu = fixtures.ccuFor(type, {channelNames, values, iface});
-    ccu.current = current || {};
-    ccu.readGate = readGate || null;
     const address = ccu.address;
     const config = {[address]: {enabled: true}, ...options};
     const p = mapping.plan(ccu.device, ccu, ccu.enabledIfaces[0], config);
@@ -225,26 +223,24 @@ test('HmIP-eTRV-2: thermostat with battery, setpoint writes', async () => {
     );
 });
 
-test('HM-CC-VG-1 (virtual heating group): the start reads the CCU, the stale cache does not win (B-6)', async () => {
+test('HM-CC-VG-1 (virtual heating group): start values come from the cache, nothing is read from the CCU', async () => {
     const dp = (channel, datapoint) => `VirtualDevices.INT0000001:${channel}.${datapoint}`;
     const s = await setup('HM-CC-VG-1', {
         iface: 'VirtualDevices',
-        // the connection's cache: days old, and the groups interface's untyped strings
+        // the connection's cache, with the groups interface's untyped strings
         values: {
-            [dp(1, 'SET_TEMPERATURE')]: {value: 20, uncertain: true},
-            [dp(0, 'LOWBAT')]: {value: 'false'},
-        },
-        // what hmipserver's groups interface answers getParamset with
-        current: {
-            'INT0000001:0': {LOWBAT: 'false', UNREACH: 'false'},
-            'INT0000001:1': {SET_TEMPERATURE: 22, ACTUAL_TEMPERATURE: '19.5', ACTUAL_HUMIDITY: '45.0'},
-            'INT0000001:2': {STATE: 'false'},
+            [dp(1, 'SET_TEMPERATURE')]: {value: '22.0', ts: 1000},
+            [dp(1, 'ACTUAL_TEMPERATURE')]: {value: '19.5', ts: 1000},
+            [dp(1, 'ACTUAL_HUMIDITY')]: {value: '45.0', ts: 1000},
+            [dp(0, 'LOWBAT')]: {value: 'false', ts: 1000},
+            [dp(0, 'UNREACH')]: {value: 'false', ts: 1000},
+            [dp(2, 'STATE')]: {value: 'false', ts: 1000},
         },
     });
     const thermostat = s.device(1);
     const contact = s.device(2);
-    assert.deepEqual(s.ccu.reads.map((r) => r.address).sort(), ['INT0000001:0', 'INT0000001:1', 'INT0000001:2']);
-    assert.equal(thermostat.state.thermostat.occupiedHeatingSetpoint, 2200, 'the CCU setpoint, not the cached 20');
+    assert.deepEqual(s.ccu.reads, [], 'no getParamset, no getValue: a read can cost radio traffic');
+    assert.equal(thermostat.state.thermostat.occupiedHeatingSetpoint, 2200, 'the cached setpoint');
     assert.equal(thermostat.state.thermostat.localTemperature, 1950);
     assert.equal(thermostat.state.powerSource.batReplacementNeeded, false, '"false" is not a low battery');
     assert.equal(thermostat.state.bridgedDeviceBasicInformation.reachable, true);
@@ -256,28 +252,51 @@ test('HM-CC-VG-1 (virtual heating group): the start reads the CCU, the stale cac
     await tick(150);
     assert.equal(thermostat.state.powerSource.batReplacementNeeded, true);
     assert.equal(thermostat.state.thermostat.occupiedHeatingSetpoint, 1900);
+    assert.deepEqual(s.ccu.reads, []);
 });
 
-test('the start read does not overwrite a value an event brought in the meantime', async () => {
-    let open;
-    const readGate = new Promise((resolve) => {
-        open = resolve;
-    });
+test('no device type reads the CCU at start: the values are the cached ones', async () => {
+    for (const type of ['HmIP-PSM', 'HmIP-PDT', 'HmIP-BROLL', 'HmIP-SWDO', 'HmIP-WRC2', 'HmIP-eTRV-2']) {
+        const s = await setup(type);
+        assert.deepEqual(s.ccu.reads, [], type);
+        assert.deepEqual(
+            s.ccu.setCalls.filter((c) => c.method && c.method !== 'reportValueUsage'),
+            [],
+            type + ': no other call to the interface either',
+        );
+        await s.hm.remove();
+    }
+
+    const address = fixtures.load('HmIP-eTRV-2').device[0].ADDRESS;
     const s = await setup('HmIP-eTRV-2', {
-        current: {
-            [fixtures.load('HmIP-eTRV-2').device[0].ADDRESS + ':1']: {
-                SET_POINT_TEMPERATURE: 18,
-                ACTUAL_TEMPERATURE: 19,
-            },
+        values: {
+            [`HmIP-RF.${address}:1.SET_POINT_TEMPERATURE`]: {value: 18, ts: 1000},
+            [`HmIP-RF.${address}:1.ACTUAL_TEMPERATURE`]: {value: 19, ts: 1000},
         },
-        readGate,
     });
+    assert.equal(s.hm.devices[0].state.thermostat.occupiedHeatingSetpoint, 1800);
+    assert.equal(s.hm.devices[0].state.thermostat.localTemperature, 1900);
+    assert.deepEqual(s.ccu.reads, []);
+});
+
+test('a cached value does not overwrite what an event brought, unless it is newer than the event', async () => {
+    const s = await setup('HmIP-eTRV-2');
     const thermostat = s.hm.devices[0];
-    s.ccu.emitValue(`HmIP-RF.${s.address}:1.SET_POINT_TEMPERATURE`, 23);
-    open();
+    const setpoint = `HmIP-RF.${s.address}:1.SET_POINT_TEMPERATURE`;
+    const actual = `HmIP-RF.${s.address}:1.ACTUAL_TEMPERATURE`;
+    s.ccu.emitValue(setpoint, 23);
+    // the connection's picture arrives after the event (ReGa getValues, the state store at connect)
+    s.ccu.deliverCached(setpoint, {value: 18, ts: Date.now() - 60000});
+    s.ccu.deliverCached(actual, {value: 19, ts: Date.now() - 60000});
     await tick(150);
-    assert.equal(thermostat.state.thermostat.occupiedHeatingSetpoint, 2300, 'the event is newer than the read');
-    assert.equal(thermostat.state.thermostat.localTemperature, 1900, 'the read fills what no event brought');
+    assert.equal(thermostat.state.thermostat.occupiedHeatingSetpoint, 2300, 'the event is newer than the picture');
+    assert.equal(thermostat.state.thermostat.localTemperature, 1900, 'the picture fills what no event brought');
+
+    // a picture after a reconnect, with a value newer than the event
+    s.ccu.deliverCached(setpoint, {value: 21, ts: Date.now() + 60000});
+    await tick(150);
+    assert.equal(thermostat.state.thermostat.occupiedHeatingSetpoint, 2100);
+    assert.deepEqual(s.ccu.reads, []);
 });
 
 test('castValue: strings by paramset type, everything else untouched', () => {
