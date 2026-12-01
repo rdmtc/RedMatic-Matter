@@ -331,6 +331,7 @@ class MatterBridge extends EventEmitter {
         this.queue = Promise.resolve();
         this.startTimer = null;
         this.startDeadline = null;
+        this.resumption = null;
     }
 
     log(level, message) {
@@ -572,7 +573,7 @@ class MatterBridge extends EventEmitter {
         }
 
         const {ServerNode, Endpoint, VendorId} = this.lib.main;
-        const {OperationalHoursServer} = this.lib.persistence;
+        const {OperationalHoursServer, deferResumptionRecords} = this.lib.persistence;
         try {
             // the operational-hours counter is stored hourly, not every 5 minutes (ROADMAP task 20)
             this.server = await ServerNode.create(ServerNode.RootEndpoint.with(OperationalHoursServer), {
@@ -601,6 +602,10 @@ class MatterBridge extends EventEmitter {
                     hardwareVersionString: '1',
                     hardwareVersion: 1,
                 },
+            });
+            // CASE resumption records: in memory, stored hourly and when the node goes offline (ROADMAP task 20)
+            this.resumption = deferResumptionRecords(this.server, this.lib.protocol.SessionManager, {
+                onError: (error) => this.log('warn', 'storing the resumption records failed: ' + error.message),
             });
             this.aggregator = new Endpoint(this.lib.AggregatorEndpoint, {id: 'aggregator'});
             await this.server.add(this.aggregator);
@@ -661,6 +666,13 @@ class MatterBridge extends EventEmitter {
             for (const entry of device.listeners) {
                 entry.off = null;
             }
+        }
+
+        const resumption = this.resumption;
+        this.resumption = null;
+        if (resumption) {
+            await resumption.flush();
+            resumption.stop();
         }
 
         if (server) {

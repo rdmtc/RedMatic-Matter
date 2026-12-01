@@ -8,12 +8,16 @@ append commits automatically).
 ## Unreleased
 
 **Release-Notes (Deutsch).** Die Bridge schreibt noch seltener auf die
-SD-Karte: matter.js speicherte den Betriebsstundenzähler alle fünf Minuten,
-jetzt einmal pro Stunde und beim Beenden.
+SD-Karte: matter.js speicherte den Betriebsstundenzähler alle fünf Minuten und
+die Sitzungsdaten der Controller bei jeder neuen Verbindung (Alexa mit
+mehreren Echos baut viele davon pro Stunde auf). Jetzt werden beide einmal pro
+Stunde und beim Beenden gespeichert.
 
 **Release notes (English summary).** The bridge writes to the SD card even
-less often: matter.js stored its operational-hours counter every five
-minutes, now once an hour and when it stops.
+less often: matter.js stored its operational-hours counter every five minutes
+and the controllers' session data on every new connection (Alexa with several
+Echo devices opens many an hour). Now both are stored once an hour and when
+it stops.
 
 ### Changed
 
@@ -21,6 +25,10 @@ minutes, now once an hour and when it stops.
   cluster) is stored hourly instead of every five minutes. The attribute a
   controller reads is computed from it and the time since, so it is as exact
   as before; a crash loses at most an hour of the counter.
+- **bridge**: the CASE resumption records are kept in memory and stored
+  hourly and when the bridge stops, instead of on every new session. A record
+  lost in a crash only means that controller's first connection afterwards is
+  a full handshake instead of a resumption; pairings are not affected.
 
 ## 1.1.0 — 2026-11-30
 

@@ -8,10 +8,20 @@
      its operational-hours counter every 5 minutes. The attribute itself is
      computed on read (counter + time since the last update), so storing it
      hourly (and when the node goes offline) loses nothing a controller sees;
-     a crash loses at most an hour of the counter. */
+     a crash loses at most an hour of the counter.
+   - `deferResumptionRecords`: matter.js stores the CASE resumption records
+     (`sessions.resumptionRecords`) whenever a controller opens a session -
+     every new session carries a new resumption id and secret, so the file
+     really changes each time. Several Echos do this many times an hour. The
+     records are kept in memory as before and stored hourly and when the node
+     goes offline. A record that was not stored only means that this
+     controller's first session after a crash is a full CASE handshake
+     instead of a resumption; fabrics, certificates and ACLs are not touched. */
 
 const {GeneralDiagnosticsServer} = require('@matter/main/behaviors/general-diagnostics');
 const {Time, Hours, Millis} = require('@matter/main');
+
+const HOUR = 60 * 60 * 1000;
 
 /** GeneralDiagnostics with the operational-hours counter stored hourly instead of every 5 minutes */
 class OperationalHoursServer extends GeneralDiagnosticsServer {
@@ -48,4 +58,57 @@ class OperationalHoursServer extends GeneralDiagnosticsServer {
     }
 }
 
-module.exports = {OperationalHoursServer};
+/**
+ * Keep matter.js' CASE resumption records in memory and store them at most
+ * hourly and when the node goes offline. `server` is a created ServerNode,
+ * `SessionManager` the class from `@matter/main/protocol`. Returns
+ * `{flush, stop, pending}`: `flush()` stores pending records now, `stop()`
+ * ends the timer (the offline hook stores what is pending before the
+ * storage closes).
+ */
+function deferResumptionRecords(server, SessionManager, {interval = HOUR, onError = () => {}} = {}) {
+    const storage = server.env.get(SessionManager).context.storage;
+    const set = storage.set.bind(storage);
+    let pending;
+
+    const flush = async () => {
+        if (pending === undefined) {
+            return;
+        }
+
+        const value = pending;
+        pending = undefined;
+        try {
+            await set('resumptionRecords', value);
+        } catch (error) {
+            onError(error);
+        }
+    };
+
+    storage.set = (keyOrValues, value) => {
+        if (keyOrValues === 'resumptionRecords') {
+            pending = value;
+            return Promise.resolve();
+        }
+
+        return set(keyOrValues, value);
+    };
+
+    const timer = setInterval(() => {
+        flush();
+    }, interval);
+    timer.unref();
+    server.lifecycle.goingOffline.on(flush);
+
+    return {
+        flush,
+        stop() {
+            clearInterval(timer);
+        },
+        get pending() {
+            return pending !== undefined;
+        },
+    };
+}
+
+module.exports = {OperationalHoursServer, deferResumptionRecords};
