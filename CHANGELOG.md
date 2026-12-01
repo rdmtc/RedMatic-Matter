@@ -5,6 +5,39 @@ Notable changes to redmatic-matter. Format follows
 user-visible change and the reason, not the commit list (the release notes
 append commits automatically).
 
+## Unreleased
+
+**Release-Notes (Deutsch).** Der Homematic-Node liest beim Start die
+aktuellen Werte der Geräte aus der CCU, statt sich allein auf den Werte-Cache
+der CCU-Verbindung zu verlassen. Bei den virtuellen Heizungsgruppen
+(`INT000000N`) auf openccu-lite war dieser Cache veraltet: die Gruppe zeigte
+im Controller eine alte Solltemperatur (20 °C statt der 19 °C der CCU). Außerdem
+meldeten die Heizungsgruppen eine leere Batterie, weil die CCU ihre Werte
+dort teils als Text liefert (`"false"`); solche Werte werden jetzt nach ihrem
+Typ gelesen.
+
+**Release notes (English summary).** The homematic node reads the devices'
+current values from the CCU at start instead of relying on the CCU
+connection's value cache alone. For the virtual heating groups (`INT000000N`)
+on openccu-lite that cache was stale: the group showed an old setpoint in the
+controller (20 °C instead of the CCU's 19 °C). The heating groups also
+reported an empty battery because the CCU sends some of their values as text
+there (`"false"`); such values are now read by their type.
+
+### Fixed
+
+- **homematic** node: at start every bridged channel's values are read from
+  the CCU (`getParamset VALUES`, at most two calls at a time over all
+  devices) and applied like an event; a value an event brought in the
+  meantime is kept, and a cached value older than the read no longer
+  overwrites it. The endpoints are not persisted since 1.2.0, so the start's
+  value has to be the CCU's.
+- **homematic** node: values the CCU sends as strings (hmipserver's virtual
+  groups interface answers untyped XML-RPC values such as `false` or `20.0`)
+  are cast to their paramset type (BOOL, ACTION, FLOAT, INTEGER, ENUM) before
+  they reach the mapping. `LOWBAT "false"` made the heating groups' endpoints
+  report a battery that needs replacing.
+
 ## 1.2.0 — 2026-12-01
 
 **Release-Notes (Deutsch).** Die Bridge schreibt noch seltener auf die

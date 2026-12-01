@@ -15,13 +15,76 @@
    - the maintenance channel feeds battery (PowerSource) and reachability;
    - a command whose handler asks for confirmation ({confirm, refusal}: an
      alarm area's lock) awaits its writes and answers the controller with
-     the outcome; a refusal fails the Matter command and goes to `notice`. */
+     the outcome; a refusal fails the Matter command and goes to `notice`;
+   - at start the channels' current values are read from the CCU
+     (getParamset VALUES): the endpoints are not persisted, and the
+     connection's value cache can be stale (B-6: openccu-lite's state store
+     does not carry the virtual heating groups' climate channel, so the
+     cache held a setpoint from days before). Values arrive cast to their
+     paramset type: hmipserver's groups interface answers many of them as
+     untyped strings ("false", "20.0"). */
 
 const mapping = require('./mapping');
+const addons = require('./addons');
 
 const DEFER_ON_MS = 500;
 const LONG_PRESS_GAP_MS = 1500;
 const CONFIRM_TIMEOUT_MS = 10000;
+/** getParamset calls in flight at once, over all devices (a start reads every bridged channel) */
+const READ_CONCURRENCY = 2;
+
+const reads = {active: 0, queue: []};
+
+/** run fn when fewer than READ_CONCURRENCY reads are in flight */
+function limited(fn) {
+    return new Promise((resolve, reject) => {
+        const run = () => {
+            reads.active++;
+            Promise.resolve()
+                .then(fn)
+                .then(resolve, reject)
+                .finally(() => {
+                    reads.active--;
+                    const next = reads.queue.shift();
+                    if (next) {
+                        next();
+                    }
+                });
+        };
+
+        if (reads.active < READ_CONCURRENCY) {
+            run();
+        } else {
+            reads.queue.push(run);
+        }
+    });
+}
+
+/** a value the CCU sent as a string, as its paramset type (BOOL, ACTION, FLOAT, INTEGER, ENUM) */
+function castValue(type, value) {
+    if (typeof value !== 'string') {
+        return value;
+    }
+
+    const text = value.trim();
+    if (type === 'BOOL' || type === 'ACTION') {
+        if (text === 'true' || text === '1') {
+            return true;
+        }
+
+        if (text === 'false' || text === '0' || text === '') {
+            return false;
+        }
+
+        return value;
+    }
+
+    if ((type === 'FLOAT' || type === 'INTEGER' || type === 'ENUM') && text !== '' && Number.isFinite(Number(text))) {
+        return Number(text);
+    }
+
+    return value;
+}
 
 class HomematicDevice {
     /**
@@ -47,6 +110,13 @@ class HomematicDevice {
         this.unresolved = new Set();
         this.devices = [];
         this.closed = false;
+        /** datapointName -> callbacks of the value subscriptions (cache: true), for the start's read */
+        this.valueSubscriptions = new Map();
+        /** datapoints that had an event from the CCU: the start's read does not overwrite them */
+        this.live = new Set();
+        /** datapointName -> when the start's read delivered it: an older cached value does not overwrite it */
+        this.readAt = new Map();
+        this.types = new Map();
     }
 
     /** create the endpoints and wire them; returns the Device handles */
@@ -74,7 +144,94 @@ class HomematicDevice {
         }
 
         this.wireMaintenance();
+        this.readCurrent();
         return this.devices;
+    }
+
+    /** the paramset TYPE of a datapoint `<iface>.<channel>.<datapoint>`, or null */
+    typeOf(datapointName) {
+        if (this.types.has(datapointName)) {
+            return this.types.get(datapointName);
+        }
+
+        let type = null;
+        const [iface, address, datapoint] = String(datapointName).split('.');
+        const devices = this.ccu.metadata && this.ccu.metadata.devices && this.ccu.metadata.devices[iface];
+        const channel = devices && devices[address];
+        if (channel && datapoint && typeof this.ccu.getParamsetDescription === 'function') {
+            const description = this.ccu.getParamsetDescription(iface, channel, 'VALUES');
+            type = (description && description[datapoint] && description[datapoint].TYPE) || null;
+        }
+
+        this.types.set(datapointName, type);
+        return type;
+    }
+
+    /** msg with its value cast to the datapoint's paramset type */
+    typed(datapointName, msg) {
+        const value = castValue(this.typeOf(datapointName), msg.value);
+        return value === msg.value ? msg : {...msg, value};
+    }
+
+    /**
+     * Read the current values of every subscribed channel from the CCU and hand them to the
+     * subscriptions like an event: the cached values delivered at subscribe time may be stale.
+     * A datapoint that had an event in the meantime keeps it; a cached value older than the read,
+     * delivered after it, is dropped. Alarm areas and Logic values come
+     * from the Logic addon's own state, which is current.
+     */
+    readCurrent() {
+        if (typeof this.ccu.methodCall !== 'function' || addons.handles({TYPE: this.plan.type})) {
+            return;
+        }
+
+        const channels = new Map();
+        for (const datapointName of this.valueSubscriptions.keys()) {
+            const [iface, address, datapoint] = datapointName.split('.');
+            if (!iface || !address || !datapoint || datapoint.startsWith('PRESS_')) {
+                continue;
+            }
+
+            const key = iface + '.' + address;
+            if (!channels.has(key)) {
+                channels.set(key, {iface, address, datapoints: []});
+            }
+
+            channels.get(key).datapoints.push(datapoint);
+        }
+
+        for (const {iface, address, datapoints} of channels.values()) {
+            limited(() => (this.closed ? null : this.ccu.methodCall(iface, 'getParamset', [address, 'VALUES'])))
+                .then((paramset) => {
+                    if (this.closed || !paramset || typeof paramset !== 'object') {
+                        return;
+                    }
+
+                    for (const datapoint of datapoints) {
+                        const datapointName = iface + '.' + address + '.' + datapoint;
+                        if (!(datapoint in paramset) || this.live.has(datapointName)) {
+                            continue;
+                        }
+
+                        this.readAt.set(datapointName, Date.now());
+
+                        const msg = {
+                            datapointName,
+                            value: paramset[datapoint],
+                            cache: false,
+                            change: false,
+                            stable: true,
+                            working: false,
+                        };
+                        for (const callback of this.valueSubscriptions.get(datapointName) || []) {
+                            callback(msg);
+                        }
+                    }
+                })
+                .catch((error) => {
+                    this.log('debug', 'getParamset ' + address + ' VALUES failed: ' + (error && error.message));
+                });
+        }
     }
 
     api(e, device) {
@@ -360,9 +517,27 @@ class HomematicDevice {
     }
 
     subscribe(filter, callback) {
-        const id = this.ccu.subscribe(filter, callback);
+        const datapointName = filter.datapointName;
+        const typedCallback = (msg) => callback(this.typed(datapointName, msg));
+        const id = this.ccu.subscribe(filter, (msg) => {
+            if (!msg.cache) {
+                this.live.add(datapointName);
+            } else if (this.readAt.has(datapointName) && !(msg.ts > this.readAt.get(datapointName))) {
+                return;
+            }
+
+            typedCallback(msg);
+        });
         if (id !== null && id !== undefined) {
             this.subscriptions.push(id);
+        }
+
+        if (filter.cache && datapointName) {
+            if (!this.valueSubscriptions.has(datapointName)) {
+                this.valueSubscriptions.set(datapointName, []);
+            }
+
+            this.valueSubscriptions.get(datapointName).push(typedCallback);
         }
     }
 
@@ -409,4 +584,4 @@ class HomematicDevice {
     }
 }
 
-module.exports = {HomematicDevice, DEFER_ON_MS, LONG_PRESS_GAP_MS, CONFIRM_TIMEOUT_MS};
+module.exports = {HomematicDevice, castValue, DEFER_ON_MS, LONG_PRESS_GAP_MS, CONFIRM_TIMEOUT_MS};

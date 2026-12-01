@@ -15,6 +15,10 @@ class FakeCcu {
         this.paramsetDescriptions = {};
         this.subscriptions = [];
         this.setCalls = [];
+        /** getParamset calls; `current` holds what they answer, `readGate` (a promise) delays them */
+        this.reads = [];
+        this.current = {};
+        this.readGate = null;
         this.users = {};
         this.nextId = 1;
     }
@@ -43,7 +47,7 @@ class FakeCcu {
         // deliver the cached value like ccu-connection does with cache: true
         const cached = filter.datapointName && this.values[filter.datapointName];
         if (filter.cache && cached !== undefined) {
-            const msg = {datapointName: filter.datapointName, ...cached};
+            const msg = {datapointName: filter.datapointName, ...cached, cache: true, change: false};
             setImmediate(() => callback(msg));
         }
 
@@ -101,6 +105,13 @@ class FakeCcu {
     }
 
     methodCall(iface, method, params) {
+        if (method === 'getParamset') {
+            // the CCU's own current values (`current`: channel address -> VALUES), not the cache
+            this.reads.push({iface, address: params[0], paramset: params[1]});
+            const values = (this.current && this.current[params[0]]) || {};
+            return this.readGate ? this.readGate.then(() => values) : Promise.resolve(values);
+        }
+
         this.setCalls.push({iface, method, params});
         return Promise.resolve();
     }

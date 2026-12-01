@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const harness = require('./helpers/matter-harness');
 const fixtures = require('./helpers/fixtures');
 const mapping = require('../nodes/lib/mapping');
-const {HomematicDevice} = require('../nodes/lib/hm-device');
+const {HomematicDevice, castValue} = require('../nodes/lib/hm-device');
 
 const {createBridge, stopAll, tick} = harness;
 
@@ -18,8 +18,10 @@ after(async () => {
 });
 
 /** a bridge with one Homematic device (all channels enabled) */
-async function setup(type, {options = {}, values = {}, timing = {}, channelNames} = {}) {
-    const ccu = fixtures.ccuFor(type, {channelNames, values});
+async function setup(type, {options = {}, values = {}, timing = {}, channelNames, iface, current, readGate} = {}) {
+    const ccu = fixtures.ccuFor(type, {channelNames, values, iface});
+    ccu.current = current || {};
+    ccu.readGate = readGate || null;
     const address = ccu.address;
     const config = {[address]: {enabled: true}, ...options};
     const p = mapping.plan(ccu.device, ccu, ccu.enabledIfaces[0], config);
@@ -221,6 +223,75 @@ test('HmIP-eTRV-2: thermostat with battery, setpoint writes', async () => {
             ['SET_POINT_TEMPERATURE', 4.5],
         ],
     );
+});
+
+test('HM-CC-VG-1 (virtual heating group): the start reads the CCU, the stale cache does not win (B-6)', async () => {
+    const dp = (channel, datapoint) => `VirtualDevices.INT0000001:${channel}.${datapoint}`;
+    const s = await setup('HM-CC-VG-1', {
+        iface: 'VirtualDevices',
+        // the connection's cache: days old, and the groups interface's untyped strings
+        values: {
+            [dp(1, 'SET_TEMPERATURE')]: {value: 20, uncertain: true},
+            [dp(0, 'LOWBAT')]: {value: 'false'},
+        },
+        // what hmipserver's groups interface answers getParamset with
+        current: {
+            'INT0000001:0': {LOWBAT: 'false', UNREACH: 'false'},
+            'INT0000001:1': {SET_TEMPERATURE: 22, ACTUAL_TEMPERATURE: '19.5', ACTUAL_HUMIDITY: '45.0'},
+            'INT0000001:2': {STATE: 'false'},
+        },
+    });
+    const thermostat = s.device(1);
+    const contact = s.device(2);
+    assert.deepEqual(s.ccu.reads.map((r) => r.address).sort(), ['INT0000001:0', 'INT0000001:1', 'INT0000001:2']);
+    assert.equal(thermostat.state.thermostat.occupiedHeatingSetpoint, 2200, 'the CCU setpoint, not the cached 20');
+    assert.equal(thermostat.state.thermostat.localTemperature, 1950);
+    assert.equal(thermostat.state.powerSource.batReplacementNeeded, false, '"false" is not a low battery');
+    assert.equal(thermostat.state.bridgedDeviceBasicInformation.reachable, true);
+    assert.equal(contact.state.booleanState.stateValue, true, '"false" = closed');
+
+    // events with the same strings are cast as well
+    s.ccu.emitValue(dp(0, 'LOWBAT'), 'true');
+    s.ccu.emitValue(dp(1, 'SET_TEMPERATURE'), '19.0');
+    await tick(150);
+    assert.equal(thermostat.state.powerSource.batReplacementNeeded, true);
+    assert.equal(thermostat.state.thermostat.occupiedHeatingSetpoint, 1900);
+});
+
+test('the start read does not overwrite a value an event brought in the meantime', async () => {
+    let open;
+    const readGate = new Promise((resolve) => {
+        open = resolve;
+    });
+    const s = await setup('HmIP-eTRV-2', {
+        current: {
+            [fixtures.load('HmIP-eTRV-2').device[0].ADDRESS + ':1']: {
+                SET_POINT_TEMPERATURE: 18,
+                ACTUAL_TEMPERATURE: 19,
+            },
+        },
+        readGate,
+    });
+    const thermostat = s.hm.devices[0];
+    s.ccu.emitValue(`HmIP-RF.${s.address}:1.SET_POINT_TEMPERATURE`, 23);
+    open();
+    await tick(150);
+    assert.equal(thermostat.state.thermostat.occupiedHeatingSetpoint, 2300, 'the event is newer than the read');
+    assert.equal(thermostat.state.thermostat.localTemperature, 1900, 'the read fills what no event brought');
+});
+
+test('castValue: strings by paramset type, everything else untouched', () => {
+    assert.equal(castValue('BOOL', 'false'), false);
+    assert.equal(castValue('BOOL', 'true'), true);
+    assert.equal(castValue('ACTION', '1'), true);
+    assert.equal(castValue('FLOAT', '20.5'), 20.5);
+    assert.equal(castValue('INTEGER', ' 3 '), 3);
+    assert.equal(castValue('ENUM', '2'), 2);
+    assert.equal(castValue('FLOAT', 'abc'), 'abc');
+    assert.equal(castValue('STRING', '1'), '1');
+    assert.equal(castValue(null, 'false'), 'false');
+    assert.equal(castValue('BOOL', false), false);
+    assert.equal(castValue('FLOAT', 21), 21);
 });
 
 test('stop() unsubscribes and detaches, remove() deletes the endpoints', async () => {
