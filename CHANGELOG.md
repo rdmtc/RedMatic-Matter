@@ -5,7 +5,7 @@ Notable changes to redmatic-matter. Format follows
 user-visible change and the reason, not the commit list (the release notes
 append commits automatically).
 
-## Unreleased
+## 1.2.0 — 2026-12-01
 
 **Release-Notes (Deutsch).** Die Bridge schreibt noch seltener auf die
 SD-Karte: matter.js speicherte den Betriebsstundenzähler alle fünf Minuten,
