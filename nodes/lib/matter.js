@@ -62,6 +62,7 @@ function load(options = {}) {
     const protocol = require('@matter/main/protocol');
     const {AggregatorEndpoint} = require('@matter/main/endpoints/aggregator');
     const commands = require('./commands');
+    const persistence = require('./persistence');
 
     const {Environment, Logger, LogLevel} = main;
     Environment.default.vars.set('storage.path', storagePath);
@@ -85,6 +86,7 @@ function load(options = {}) {
         protocol,
         AggregatorEndpoint,
         commands,
+        persistence,
         loadTime: Date.now() - t0,
         rss: process.memoryUsage().rss,
     };
@@ -570,8 +572,10 @@ class MatterBridge extends EventEmitter {
         }
 
         const {ServerNode, Endpoint, VendorId} = this.lib.main;
+        const {OperationalHoursServer} = this.lib.persistence;
         try {
-            this.server = await ServerNode.create({
+            // the operational-hours counter is stored hourly, not every 5 minutes (ROADMAP task 20)
+            this.server = await ServerNode.create(ServerNode.RootEndpoint.with(OperationalHoursServer), {
                 id: this.id,
                 network: {port: o.port},
                 commissioning: {passcode: o.passcode, discriminator: o.discriminator},

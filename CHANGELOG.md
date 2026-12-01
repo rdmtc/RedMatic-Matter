@@ -5,6 +5,23 @@ Notable changes to redmatic-matter. Format follows
 user-visible change and the reason, not the commit list (the release notes
 append commits automatically).
 
+## Unreleased
+
+**Release-Notes (Deutsch).** Die Bridge schreibt noch seltener auf die
+SD-Karte: matter.js speicherte den Betriebsstundenzähler alle fünf Minuten,
+jetzt einmal pro Stunde und beim Beenden.
+
+**Release notes (English summary).** The bridge writes to the SD card even
+less often: matter.js stored its operational-hours counter every five
+minutes, now once an hour and when it stops.
+
+### Changed
+
+- **bridge**: the operational-hours counter (Matter's General Diagnostics
+  cluster) is stored hourly instead of every five minutes. The attribute a
+  controller reads is computed from it and the time since, so it is as exact
+  as before; a crash loses at most an hour of the counter.
+
 ## 1.1.0 — 2026-11-30
 
 **Release-Notes (Deutsch).** Auf openccu-lite bringt der Homematic-Node die
