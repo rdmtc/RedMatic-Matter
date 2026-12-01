@@ -249,7 +249,14 @@ test('factory reset erases the storage and restarts the bridge with its endpoint
     assert.equal(bridge.state, 'stopped');
 });
 
-test('every device type and option combination initialises on a real ServerNode', async () => {
+for (const volatile of [false, true]) {
+    test(
+        'every device type and option combination initialises on a real ServerNode' + (volatile ? ' (volatile)' : ''),
+        () => everyCombination(volatile),
+    );
+}
+
+async function everyCombination(volatile) {
     const bridge = createBridge();
     const combos = [];
     for (const {name} of devices.list()) {
@@ -269,7 +276,7 @@ test('every device type and option combination initialises on a real ServerNode'
     }
 
     const handles = combos.map(([type, options], i) =>
-        bridge.device({ownerId: 'combo' + i, type, options, label: type}),
+        bridge.device({ownerId: 'combo' + i, type, options, label: type, volatile}),
     );
     const failures = [];
     for (const handle of handles) {
@@ -282,7 +289,7 @@ test('every device type and option combination initialises on a real ServerNode'
     for (const handle of handles) {
         assert.ok(handle.number > 1, handle.id + ' has a number');
     }
-});
+}
 
 test('the bridge reports its commissioning window', async () => {
     const bridge = createBridge();

@@ -16,7 +16,11 @@
      records are kept in memory as before and stored hourly and when the node
      goes offline. A record that was not stored only means that this
      controller's first session after a crash is a full CASE handshake
-     instead of a resumption; fabrics, certificates and ACLs are not touched. */
+     instead of a resumption; fabrics, certificates and ACLs are not touched.
+   - `volatileType`: bridged attributes whose source re-reads them at every
+     start (the homematic node: the CCU's values) are not persisted. Every
+     cluster of such an endpoint except the bridged device's basic
+     information keeps its state in memory only. */
 
 const {GeneralDiagnosticsServer} = require('@matter/main/behaviors/general-diagnostics');
 const {Time, Hours, Millis} = require('@matter/main');
@@ -111,4 +115,59 @@ function deferResumptionRecords(server, SessionManager, {interval = HOUR, onErro
     };
 }
 
-module.exports = {OperationalHoursServer, deferResumptionRecords};
+// behaviours whose values come from the node config, not from the source of the bridged states
+const PERSISTENT = new Set(['bridgedDeviceBasicInformation', 'descriptor']);
+const volatileBehaviors = new WeakMap();
+const volatileTypes = new WeakMap();
+
+/** a supervisor that reports no persistent fields and otherwise is the original */
+function withoutPersistence(supervisor) {
+    return new Proxy(supervisor, {
+        get(target, property) {
+            if (property === 'persistentKeys') {
+                return () => new Set();
+            }
+
+            // RootSupervisor keeps its data in private fields: call through to the target
+            const value = Reflect.get(target, property, target);
+            return typeof value === 'function' ? value.bind(target) : value;
+        },
+    });
+}
+
+/** the behaviour type with no persistent fields (its supervisor reports none) */
+function volatileBehavior(Behavior) {
+    let Volatile = volatileBehaviors.get(Behavior);
+    if (!Volatile) {
+        let cached;
+        Volatile = class extends Behavior {
+            static schema = Behavior.schema;
+
+            static get supervisor() {
+                if (this !== Volatile) {
+                    return withoutPersistence(super.supervisor);
+                }
+
+                cached ??= withoutPersistence(super.supervisor);
+                return cached;
+            }
+        };
+        volatileBehaviors.set(Behavior, Volatile);
+    }
+
+    return Volatile;
+}
+
+/** the endpoint type with every behaviour but the basic information volatile */
+function volatileType(type) {
+    let result = volatileTypes.get(type);
+    if (!result) {
+        const behaviors = Object.values(type.behaviors).filter((b) => !PERSISTENT.has(b.id));
+        result = type.with(...behaviors.map((b) => volatileBehavior(b)));
+        volatileTypes.set(type, result);
+    }
+
+    return result;
+}
+
+module.exports = {OperationalHoursServer, deferResumptionRecords, volatileType, volatileBehavior, PERSISTENT};

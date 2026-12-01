@@ -65,6 +65,8 @@ class HomematicDevice {
                 serialNumber: e.address,
                 hardwareVersion: p.firmware,
                 state: e.state,
+                // the CCU's values are read again at every start: not persisted (ROADMAP task 20)
+                volatile: true,
             });
             device.on('error', (error) => this.log('error', e.address + ' (' + e.type + '): ' + error.message));
             this.devices.push(device);

@@ -361,7 +361,9 @@ class MatterBridge extends EventEmitter {
 
     /**
      * Get or create the endpoint for a spec:
-     *   {ownerId, type, options, label, vendorName, productName, serialNumber, hardwareVersion, softwareVersion}
+     *   {ownerId, type, options, label, vendorName, productName, serialNumber, hardwareVersion, softwareVersion,
+     *    volatile}
+     * `volatile: true` keeps the bridged states in memory only (their source sets them again at every start).
      * The endpoint id is `<ownerId>~<type key>`. An existing device with the
      * same id is reused (its listeners are replaced by the caller's); an
      * existing device of the same owner with a different type key is removed
@@ -508,7 +510,9 @@ class MatterBridge extends EventEmitter {
         }
 
         const {Endpoint} = this.lib.main;
-        const endpoint = new Endpoint(device.built.type, {id: device.id, ...device.pending});
+        const volatile = Boolean(device.spec.volatile);
+        const type = volatile ? this.lib.persistence.volatileType(device.built.type) : device.built.type;
+        const endpoint = new Endpoint(type, {id: device.id, ...device.pending});
         try {
             await this.aggregator.add(endpoint);
         } catch (error) {
@@ -516,6 +520,18 @@ class MatterBridge extends EventEmitter {
             this.devices.delete(device.id);
             device.emit('error', error);
             return;
+        }
+
+        if (volatile) {
+            // stored values (an earlier version persisted them) win over the initial state;
+            // the source's current values must win here, and they are not stored again
+            const current = {...device.pending};
+            delete current.bridgedDeviceBasicInformation;
+            try {
+                await endpoint.set(current);
+            } catch (error) {
+                this.log('warn', 'endpoint ' + device.id + ': current state not applied: ' + describeError(error));
+            }
         }
 
         device.installed(endpoint);

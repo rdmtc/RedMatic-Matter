@@ -8,16 +8,35 @@ append commits automatically).
 ## Unreleased
 
 **Release-Notes (Deutsch).** Die Bridge schreibt noch seltener auf die
-SD-Karte: matter.js speicherte den Betriebsstundenzähler alle fünf Minuten und
+SD-Karte: matter.js speicherte den Betriebsstundenzähler alle fünf Minuten,
 die Sitzungsdaten der Controller bei jeder neuen Verbindung (Alexa mit
-mehreren Echos baut viele davon pro Stunde auf). Jetzt werden beide einmal pro
-Stunde und beim Beenden gespeichert.
+mehreren Echos baut viele davon pro Stunde auf) und jeden Zustand der
+Homematic-Geräte bei jeder Änderung. Jetzt werden Zähler und Sitzungsdaten
+einmal pro Stunde und beim Beenden gespeichert, die Zustände der
+Homematic-Geräte gar nicht mehr – sie kommen bei jedem Start aus der CCU.
+Bestehende Kopplungen bleiben erhalten.
+
+Nach einem Neustart zeigt ein Homematic-Gerät im Controller gleich den Wert,
+den der Homematic-Node aus der CCU hat; bisher konnte der zuletzt von
+matter.js gespeicherte Wert stehen bleiben, bis sich das Gerät wieder meldete.
 
 **Release notes (English summary).** The bridge writes to the SD card even
-less often: matter.js stored its operational-hours counter every five minutes
-and the controllers' session data on every new connection (Alexa with several
-Echo devices opens many an hour). Now both are stored once an hour and when
-it stops.
+less often: matter.js stored its operational-hours counter every five
+minutes, the controllers' session data on every new connection (Alexa with
+several Echo devices opens many an hour) and every state of the Homematic
+devices on each change. Now the counter and the session data are stored once
+an hour and when it stops, and the Homematic devices' states not at all -
+they come from the CCU at every start. Existing pairings are kept.
+
+After a restart a Homematic device shows the value the homematic node has from
+the CCU right away; before, the value matter.js had stored last could stay
+until the device reported again.
+
+### Fixed
+
+- **homematic** node: after a restart an endpoint showed the value matter.js
+  had stored for it instead of the CCU's value the node handed over, until the
+  next change - stored values win over an endpoint's initial state.
 
 ### Changed
 
@@ -29,6 +48,10 @@ it stops.
   hourly and when the bridge stops, instead of on every new session. A record
   lost in a crash only means that controller's first connection afterwards is
   a full handshake instead of a resumption; pairings are not affected.
+- **homematic** node: the bridged states (on/off, level, setpoint, position
+  and the rest) are no longer persisted - one file write per state change.
+  The node sets them from the CCU at every start. The generic nodes, whose
+  values come from the flow, keep theirs across a restart as before.
 
 ## 1.1.0 — 2026-11-30
 

@@ -1,6 +1,6 @@
 /* Fewer flash writes (ROADMAP task 20): the operational-hours counter is
    stored hourly, the CASE resumption records hourly and when the node goes
-   offline. */
+   offline, and the bridged states of volatile endpoints not at all. */
 
 const {test, after} = require('node:test');
 const assert = require('node:assert/strict');
@@ -128,4 +128,100 @@ test('deferResumptionRecords stores on its timer and on going offline, once per 
     failing.stop();
     await failing.flush();
     assert.deepEqual(errors, [], 'nothing pending');
+});
+
+test('a volatile endpoint keeps its states in memory; a plain one stores them', async () => {
+    const bridge = createBridge();
+    const volatile = bridge.device({ownerId: 'VOL0000001:1', type: 'onOffPlugInUnit', label: 'CCU', volatile: true});
+    const plain = bridge.device({ownerId: 'VOL0000002:1', type: 'onOffPlugInUnit', label: 'Flow'});
+    const thermostat = bridge.device({ownerId: 'VOL0000003:1', type: 'thermostat', label: 'Heating', volatile: true});
+    await bridge.start();
+
+    await volatile.set({onOff: {onOff: true}});
+    await plain.set({onOff: {onOff: true}});
+    await thermostat.set({thermostat: {occupiedHeatingSetpoint: 2150}});
+    await volatile.setLabel('CCU renamed');
+    await tick(50);
+    assert.equal(volatile.state.onOff.onOff, true);
+    assert.equal(thermostat.state.thermostat.occupiedHeatingSetpoint, 2150);
+    assert.deepEqual(
+        stored(bridge, 'VOL0000001').filter((f) => f.includes('.onOff.')),
+        [],
+        'no onOff file',
+    );
+    assert.deepEqual(
+        stored(bridge, 'VOL0000003').filter((f) => f.includes('.thermostat.')),
+        [],
+        'no thermostat file',
+    );
+    assert.equal(
+        stored(bridge, 'VOL0000002').filter((f) => f.endsWith('.onOff.onOff')).length,
+        1,
+        'the plain one is stored',
+    );
+    assert.ok(
+        stored(bridge, 'VOL0000001').some((f) => f.endsWith('.__number__')),
+        'the endpoint number is stored as before',
+    );
+    assert.ok(
+        stored(bridge, 'VOL0000001').some((f) => f.includes('.bridgedDeviceBasicInformation.')),
+        'the basic information stays persistent',
+    );
+});
+
+test('switching an endpoint to volatile keeps its number and the current state wins over a stored one', async () => {
+    const id = 'vol-switch-' + harness.nextPort();
+    const port = harness.nextPort();
+    const first = createBridge({id, port});
+    const plug = first.device({ownerId: 'VOL0000009:1', type: 'onOffPlugInUnit', label: 'Plug'});
+    first.device({ownerId: 'VOL0000010:1', type: 'onOffPlugInUnit', label: 'Other'});
+    await first.start();
+    await plug.set({onOff: {onOff: true}});
+    const number = plug.number;
+    await first.stop();
+    assert.equal(stored(first, 'VOL0000009').filter((f) => f.endsWith('.onOff.onOff')).length, 1, 'stored before');
+
+    const second = createBridge({id, port});
+    second.device({ownerId: 'VOL0000010:1', type: 'onOffPlugInUnit', label: 'Other'});
+    const again = second.device({
+        ownerId: 'VOL0000009:1',
+        type: 'onOffPlugInUnit',
+        label: 'Plug',
+        volatile: true,
+        state: {onOff: {onOff: false}},
+    });
+    await second.start();
+    assert.equal(again.number, number, 'the same endpoint number');
+    assert.equal(again.state.onOff.onOff, false, 'the source state, not the stored value');
+    await again.set({onOff: {onOff: true}});
+    await again.set({onOff: {onOff: false}});
+    await tick(50);
+    assert.equal(
+        read(
+            second,
+            stored(second, 'VOL0000009').find((f) => f.endsWith('.onOff.onOff')),
+        ),
+        'true',
+        'untouched',
+    );
+});
+
+test('volatileType keeps the behaviour ids and caches its types', () => {
+    harness.matter.load({});
+    const devices = require('../nodes/lib/devices');
+    const built = devices.build('thermostat', {battery: true});
+    const type = persistence.volatileType(built.type);
+    assert.equal(persistence.volatileType(built.type), type, 'cached');
+    assert.deepEqual(Object.keys(type.behaviors).sort(), Object.keys(built.type.behaviors).sort());
+    for (const [id, behavior] of Object.entries(type.behaviors)) {
+        const persistent = behavior.supervisor.persistentKeys();
+        if (persistence.PERSISTENT.has(id)) {
+            assert.equal(behavior, built.type.behaviors[id], id + ' unchanged');
+        } else {
+            assert.equal(persistent.size, 0, id + ' has no persistent fields');
+            assert.ok(behavior.prototype instanceof built.type.behaviors[id], id + ' derives from the original');
+        }
+    }
+
+    assert.ok(built.type.behaviors.thermostat.supervisor.persistentKeys().size > 0, 'the original still persists');
 });
