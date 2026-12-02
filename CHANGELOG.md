@@ -5,7 +5,7 @@ Notable changes to redmatic-matter. Format follows
 user-visible change and the reason, not the commit list (the release notes
 append commits automatically).
 
-## Unreleased
+## 1.2.2 — 2026-12-02
 
 **Release-Notes (Deutsch).** Der Homematic-Node liest beim Start keine Werte
 mehr aus der CCU. 1.2.1 hatte dafür jeden Kanal mit `getParamset` abgefragt;
