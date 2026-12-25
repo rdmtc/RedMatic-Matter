@@ -9,7 +9,11 @@
         CUxD wrappers).
 
    Pure functions and tables, no I/O. Derived from the pydevccu catalogue
-   (399 device types, 166 channel types) — see test/roles.test.js. */
+   (399 device types, 166 channel types) — see test/roles.test.js.
+
+   Beyond RedMatic-HomeKit's copy: `light_rgbw_hm` / `rgbw_color`, the
+   HM-LC-RGBW-WM's dimmer and colour channels as one light (RedMatic-HomeKit
+   maps that device with a device-specific accessory). */
 
 /** CONTROL hint → role, checked in this order (first match wins) */
 const ROLE_BY_CONTROL = [
@@ -28,6 +32,8 @@ const ROLE_BY_CONTROL = [
     ['WINDOW.LEVEL', 'window'],
     ['WIN_SC.LEVEL', 'window'],
     ['UNIVERSAL_LIGHT_RECEIVER.LEVEL', 'light_color'],
+    // HM-LC-RGBW-WM: the colour channel next to the DIMMER (see deviceRoles)
+    ['RGBW_COLOR.COLOR', 'rgbw_color'],
     ['DUAL_WHITE_BRIGHTNESS.LEVEL', 'dimmer'],
     ['DIMMER.LEVEL', 'dimmer'],
     ['WATER_SWITCH.STATE', 'valve'],
@@ -131,6 +137,8 @@ const DATAPOINTS = {
     valve: {state: ['STATE']},
     dimmer: {level: ['LEVEL']},
     light_color: {level: ['LEVEL'], hue: ['HUE'], saturation: ['SATURATION'], colorTemperature: ['COLOR_TEMPERATURE']},
+    light_rgbw_hm: {level: ['LEVEL']},
+    rgbw_color: {color: ['COLOR']},
     blind_hmip: {level: ['LEVEL'], tilt: ['LEVEL_2'], activity: ['ACTIVITY_STATE']},
     shutter_hmip: {level: ['LEVEL'], activity: ['ACTIVITY_STATE']},
     blind: {level: ['LEVEL'], direction: ['DIRECTION'], working: ['WORKING']},
@@ -183,6 +191,7 @@ const ACTUATOR_ROLES = new Set([
     'valve',
     'dimmer',
     'light_color',
+    'light_rgbw_hm',
     'blind_hmip',
     'shutter_hmip',
     'blind',
@@ -288,7 +297,7 @@ function roleDatapoints(role, values) {
  * @param {(address: string) => object} getChannel  channel description by address
  * @param {(channel: object) => object|undefined} getValues  VALUES description of a channel
  * @param {(address: string) => string|undefined} [getMode]  CHANNEL_OPERATION_MODE of a multi-mode input
- * @returns {Array<{address, index, type, role, datapoints, actuator, virtual}>}
+ * @returns {Array<{address, index, type, role, datapoints, actuator, virtual, colorAddress?, part?}>}
  */
 function deviceRoles(device, getChannel, getValues, getMode = () => undefined) {
     const result = [];
@@ -325,6 +334,32 @@ function deviceRoles(device, getChannel, getValues, getMode = () => undefined) {
         }
 
         result.push(entry);
+    }
+
+    // BidCos HM-LC-RGBW-WM (and its homebrew twin HB-UNI-RGB-LED-CTRL): one
+    // DIMMER (LEVEL) followed by one RGBW_COLOR (COLOR 0..199 hue, 200 white)
+    // is one colour light, the colour channel a part of it. Devices with more
+    // dimmers or colour channels (HBW-LC-RGBWW-IN6-DR) keep their plain dimmers:
+    // which dimmer a colour belongs to is not in the description.
+    const dimmers = result.filter((r) => r.role === 'dimmer');
+    const colors = result.filter((r) => r.role === 'rgbw_color');
+    if (dimmers.length === 1 && colors.length === 1) {
+        const [dimmer] = dimmers;
+        const [color] = colors;
+        if (color.index === dimmer.index + 1 && color.datapoints.color) {
+            dimmer.role = 'light_rgbw_hm';
+            dimmer.colorAddress = color.address;
+            dimmer.datapoints = {...dimmer.datapoints, color: color.datapoints.color};
+            color.part = true;
+        }
+    }
+
+    // a colour channel no dimmer took has nothing of its own to show
+    for (const color of colors) {
+        if (!color.part) {
+            color.role = null;
+            color.datapoints = {};
+        }
     }
 
     return result;

@@ -51,6 +51,11 @@ function enumIndex(description, name, fallback) {
     return fallback;
 }
 
+/** HM-LC-RGBW-WM: COLOR 200 (and the undocumented rest up to 255) is white */
+const RGBW_WHITE = 200;
+/** a Matter saturation below 10 % (of 254) means white on the HM-LC-RGBW-WM */
+const RGBW_WHITE_BELOW = 25.4;
+
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const round = Math.round;
 
@@ -93,6 +98,10 @@ const convert = {
         const cells = v <= 1.7 ? 1 : v <= 3.4 ? 2 : v <= 5 ? 3 : 4;
         return clamp(round(((v / cells - 1) / 0.5) * 200), 0, 200);
     },
+    /** HM-LC-RGBW-WM COLOR 0..199 (the hue wheel) → Matter hue 0..254; 200 (white) has no hue */
+    rgbwColorToHue: (color) => clamp(round((Number(color) / 199) * 254), 0, 254),
+    /** Matter hue 0..254 → HM-LC-RGBW-WM COLOR 0..199, never the white value */
+    hueToRgbwColor: (hue) => clamp(round((Number(hue) / 254) * 199), 0, 199),
     co2Quality: (ppm) => {
         const v = Number(ppm);
         if (!(v >= 0)) {
@@ -129,7 +138,11 @@ function plan(device, ccu, iface, options = {}, channelModes = {}) {
     const voltage = maintenanceValues.OPERATING_VOLTAGE ? 'OPERATING_VOLTAGE' : null;
     const unreach = maintenanceValues.UNREACH ? 'UNREACH' : null;
     const maintenanceAddress = maintenance ? maintenance.address : device.ADDRESS + ':0';
-    const usable = channels.filter((c) => c.role && c.role !== 'maintenance' && c.role !== 'state_only');
+    // channels another channel's endpoint consumes (the HM-LC-RGBW-WM's colour channel)
+    const parts = new Set(channels.map((c) => c.colorAddress).filter(Boolean));
+    const usable = channels.filter(
+        (c) => c.role && c.role !== 'maintenance' && c.role !== 'state_only' && !parts.has(c.address),
+    );
     const actuators = usable.filter((c) => c.actuator && !c.virtual);
     const deviceOptions = opt(options, device.ADDRESS);
 
@@ -255,6 +268,89 @@ function endpointBase(c, type, extra = {}) {
 }
 
 /**
+ * HM-LC-RGBW-WM: hue and saturation on one COLOR datapoint of the colour
+ * channel (0..199 the hue wheel, 200 white). The device has no saturation: a
+ * saturation below 10 % is white, anything else the hue. The last real hue is
+ * kept apart from the white value, so a colour chosen after white is written
+ * as that colour and not as 200 again (RedMatic-HomeKit #163). A controller's
+ * hue and saturation (moveToHueAndSaturation changes both) are written as one
+ * COLOR value after the deferral window, from both last values. A colour
+ * temperature from a controller is the device's one white.
+ */
+function rgbwColor(e, c, ctx) {
+    const {read} = ctx;
+    const address = c.colorAddress;
+    const datapoint = c.datapoints.color;
+    const hueOf = (api) => {
+        const hue = api.recall('hue');
+        return hue === undefined ? 0 : hue;
+    };
+
+    const saturationOf = (api) => {
+        const saturation = api.recall('saturation');
+        return saturation === undefined ? 254 : saturation;
+    };
+
+    const colorWrite = (api) => ({
+        defer: 'color',
+        writes: [
+            {
+                address,
+                datapoint,
+                value: saturationOf(api) < RGBW_WHITE_BELOW ? RGBW_WHITE : convert.hueToRgbwColor(hueOf(api)),
+            },
+        ],
+    });
+
+    e.subscriptions.push({
+        datapoint: read(address, datapoint),
+        handler: (value, msg, api) => {
+            const color = Number(value);
+            if (!Number.isFinite(color)) {
+                return null;
+            }
+
+            if (color >= RGBW_WHITE) {
+                // white: only the saturation drops, the last real hue stays
+                api.remember('saturation', 0);
+                return {colorControl: {currentSaturation: 0, colorMode: 0, enhancedColorMode: 0}};
+            }
+
+            const hue = convert.rgbwColorToHue(color);
+            api.remember('hue', hue);
+            api.remember('saturation', 254);
+            return {colorControl: {currentHue: hue, currentSaturation: 254, colorMode: 0, enhancedColorMode: 0}};
+        },
+    });
+    e.writes.push({
+        cluster: 'colorControl',
+        attribute: 'currentHue',
+        handler: (value, meta, api) => {
+            api.remember('hue', clamp(Number(value), 0, 254));
+            return colorWrite(api);
+        },
+    });
+    e.writes.push({
+        cluster: 'colorControl',
+        attribute: 'currentSaturation',
+        handler: (value, meta, api) => {
+            api.remember('saturation', clamp(Number(value), 0, 254));
+            return colorWrite(api);
+        },
+    });
+    // an extended colour light always has colour temperature (Matter); the
+    // device has one white, so any colour temperature a controller picks is it
+    e.writes.push({
+        cluster: 'colorControl',
+        attribute: 'colorTemperatureMireds',
+        handler: (value, meta, api) => {
+            api.remember('saturation', 0);
+            return colorWrite(api);
+        },
+    });
+}
+
+/**
  * Endpoint plans of one channel. Each plan:
  *   {address, index, role, name, type, typeOptions, state, dropdowns,
  *    deviceOptions, subscriptions: [{datapoint, cache, change, stable, handler}],
@@ -291,10 +387,12 @@ function endpointsFor(c, ctx) {
         }
 
         case 'dimmer':
-        case 'light_color': {
+        case 'light_color':
+        case 'light_rgbw_hm': {
             const hue = c.role === 'light_color' && d.hue;
             const ct = c.role === 'light_color' && d.colorTemperature;
-            const type = hue ? 'extendedColorLight' : ct ? 'colorTemperatureLight' : 'dimmableLight';
+            const rgbw = c.role === 'light_rgbw_hm' && d.color;
+            const type = hue || rgbw ? 'extendedColorLight' : ct ? 'colorTemperatureLight' : 'dimmableLight';
             const e = base(type);
             const levelDp = read(c.address, d.level);
             e.subscriptions.push({
@@ -365,6 +463,10 @@ function endpointsFor(c, ctx) {
                         ],
                     });
                 }
+            }
+
+            if (rgbw) {
+                rgbwColor(e, c, ctx);
             }
 
             if (ct) {

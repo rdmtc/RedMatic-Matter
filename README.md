@@ -96,6 +96,13 @@ stehen grau in der Liste mit ihren Kanaltypen – bitte als Issue melden,
 am besten mit einem Auszug der Gerätebeschreibung
 (`getParamsetDescription`).
 
+Der klassische RGBW-Controller **HM-LC-RGBW-WM** (und sein Homebrew-Pendant
+HB-UNI-RGB-LED-CTRL) erscheint als eine Farblampe: Kanal 1 liefert An/Aus und
+Helligkeit, Kanal 2 die Farbe. Das Gerät kennt nur Farbton oder Weiß, keine
+Sättigung: eine Sättigung unter 10 % und jede Farbtemperatur schalten auf Weiß,
+jede andere den zuletzt gewählten Farbton. Die Farbprogramme von Kanal 3
+bleiben außen vor.
+
 Was welcher Controller davon darstellt (Apple Home zeigt zum Beispiel keine
 Druck- und Durchflusssensoren und keine Ventile), steht nach der
 Hardware-Prüfung in `device-support.md`.

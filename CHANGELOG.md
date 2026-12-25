@@ -5,6 +5,31 @@ Notable changes to redmatic-matter. Format follows
 user-visible change and the reason, not the commit list (the release notes
 append commits automatically).
 
+## [Unreleased]
+
+**Release-Notes (Deutsch).** Der RGBW-Controller HM-LC-RGBW-WM (und das
+Homebrew-Gerät HB-UNI-RGB-LED-CTRL) erscheint jetzt als Farblampe statt als
+Dimmer: Helligkeit von Kanal 1, Farbe von Kanal 2. Das Gerät hat einen
+einzigen Farbwert, 0 bis 199 für den Farbkreis und 200 für Weiß. Eine
+Sättigung unter 10 % oder eine Farbtemperatur aus dem Controller schaltet auf
+Weiß; der zuletzt gewählte Farbton bleibt dabei erhalten, so dass die nächste
+Farbe wieder als Farbe ankommt und nicht als Weiß (die Lehre aus
+RedMatic-HomeKit #163). Farbton und Sättigung eines Befehls werden zu einem
+einzigen Schreibvorgang zusammengefasst. Weil sich der Gerätetyp ändert,
+erscheint ein bereits gekoppelter HM-LC-RGBW-WM nach dem Update als neues
+Gerät; Raum und Automationen müssen im Controller neu zugeordnet werden.
+
+**Release notes (English summary).** The RGBW controller HM-LC-RGBW-WM (and
+the homebrew HB-UNI-RGB-LED-CTRL) now appears as a colour light instead of a
+dimmer: brightness from channel 1, colour from channel 2. The device has a
+single colour value, 0 to 199 for the colour wheel and 200 for white. A
+saturation below 10 % or a colour temperature from the controller switches to
+white; the hue chosen last is kept, so the next colour arrives as a colour and
+not as white (the lesson of RedMatic-HomeKit #163). Hue and saturation of one
+command are written as one value. Because the device type changes, an
+HM-LC-RGBW-WM that is already paired appears as a new device after the
+update; room and automations have to be assigned again in the controller.
+
 ## 1.2.2 — 2026-12-02
 
 **Release-Notes (Deutsch).** Der Homematic-Node liest beim Start keine Werte

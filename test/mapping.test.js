@@ -334,3 +334,124 @@ test('a single endpoint that extends its channel name keeps the extension', () =
     assert.equal(mapping.isDefaultChannelName('Thermostat Bad:12', 'ABC0000001:12', 'Thermostat Bad'), true);
     assert.equal(mapping.isDefaultChannelName('Thermostat Bad:1a', 'ABC0000001:1', 'Thermostat Bad'), false);
 });
+
+/** the HM-LC-RGBW-WM's colour endpoint with a memory-backed api; `color(…)` runs a write, gives its COLOR */
+function rgbwLight(type = 'HM-LC-RGBW-WM') {
+    const p = planOf(type);
+    assert.equal(p.endpoints.length, 1, 'one light, the colour channel is part of it');
+    const e = p.endpoints[0];
+    const memory = {};
+    const api = {remember: (k, v) => (memory[k] = v), recall: (k) => memory[k], current: () => undefined, cancel() {}};
+    const write = (attribute, value) => {
+        const result = e.writes
+            .find((w) => w.cluster === 'colorControl' && w.attribute === attribute)
+            .handler(value, {}, api);
+        assert.equal(result.defer, 'color', 'hue and saturation of one command become one write');
+        assert.equal(result.writes.length, 1);
+        assert.equal(result.writes[0].address, p.address + ':2');
+        assert.equal(result.writes[0].datapoint, 'COLOR');
+        return result.writes[0].value;
+    };
+
+    const report = (value) => e.subscriptions.find((s) => s.datapoint.endsWith(':2.COLOR')).handler(value, {}, api);
+    return {p, e, api, memory, write, report};
+}
+
+test('HM-LC-RGBW-WM: one extended colour light, LEVEL on channel 1, COLOR on channel 2, the programs left out', () => {
+    for (const type of ['HM-LC-RGBW-WM', 'HB-UNI-RGB-LED-CTRL']) {
+        const {p, e} = rgbwLight(type);
+        assert.equal(e.type, 'extendedColorLight');
+        assert.equal(e.index, 1);
+        assert.equal(e.role, 'light_rgbw_hm');
+        assert.deepEqual(p.unsupported, []);
+        assert.deepEqual(e.subscriptions.map((s) => s.datapoint.split('.').slice(1).join('.')).sort(), [
+            p.address + ':1.LEVEL',
+            p.address + ':2.COLOR',
+        ]);
+        const level = e.writes.find((w) => w.attribute === 'currentLevel');
+        assert.deepEqual(level.handler(254, {}, {remember() {}, cancel() {}}), [
+            {address: p.address + ':1', datapoint: 'LEVEL', value: 1},
+        ]);
+    }
+
+    // a device with several dimmers and colour channels keeps its plain dimmers
+    assert.ok(endpointsOf('HBW-LC-RGBWW-IN6-DR').every((x) => !x.includes('extendedColorLight')));
+    assert.deepEqual(planOf('HBW-LC-RGBWW-IN6-DR').unsupported, []);
+});
+
+test('HM-LC-RGBW-WM conversions: COLOR 0..199 is the hue wheel, a hue never becomes the white value', () => {
+    assert.equal(convert.rgbwColorToHue(0), 0);
+    assert.equal(convert.rgbwColorToHue(199), 254);
+    assert.equal(convert.hueToRgbwColor(254), 199);
+    assert.equal(convert.hueToRgbwColor(0), 0);
+    for (let color = 0; color < 200; color++) {
+        assert.equal(convert.hueToRgbwColor(convert.rgbwColorToHue(color)), color, 'round trip of ' + color);
+    }
+
+    for (let hue = 0; hue <= 254; hue++) {
+        assert.ok(convert.hueToRgbwColor(hue) < 200, 'hue ' + hue);
+    }
+});
+
+test('HM-LC-RGBW-WM: the CCU reporting 200 drops the saturation only, a colour sets hue and full saturation', () => {
+    const l = rgbwLight();
+    const green = 66; // 120° on the 0..199 wheel
+    assert.deepEqual(l.report(green), {
+        colorControl: {currentHue: 84, currentSaturation: 254, colorMode: 0, enhancedColorMode: 0},
+    });
+    const white = l.report(200);
+    assert.deepEqual(white, {colorControl: {currentSaturation: 0, colorMode: 0, enhancedColorMode: 0}});
+    assert.equal(l.memory.hue, 84, 'the last real hue is kept');
+    for (const value of [200, 201, 255]) {
+        const patch = l.report(value).colorControl;
+        assert.equal(patch.currentHue, undefined, 'white has no hue (never above 254)');
+        assert.equal(patch.currentSaturation, 0);
+    }
+
+    assert.equal(l.report('x'), null);
+    // back to white and a colour from the CCU: the colour's hue
+    assert.equal(l.report(10).colorControl.currentHue, 13);
+    for (let color = 0; color <= 255; color++) {
+        const patch = l.report(color).colorControl;
+        assert.ok(patch.currentHue === undefined || patch.currentHue <= 254, 'COLOR ' + color);
+    }
+});
+
+test('HM-LC-RGBW-WM: after white, hue then saturation ends at the requested colour (#163)', () => {
+    const l = rgbwLight();
+    l.report(30);
+    l.report(200);
+    const greenHue = 85; // 120°
+    l.write('currentHue', greenHue);
+    assert.equal(l.write('currentSaturation', 254), convert.hueToRgbwColor(greenHue));
+    assert.equal(convert.hueToRgbwColor(greenHue), 67);
+    // and the next colour as well (the HomeKit bug wrote 200 for every hue)
+    l.write('currentHue', 170);
+    assert.equal(l.write('currentSaturation', 254), convert.hueToRgbwColor(170));
+    assert.equal(l.write('currentHue', 42), convert.hueToRgbwColor(42), 'a hue alone while coloured writes the hue');
+});
+
+test('HM-LC-RGBW-WM: after white, saturation then hue ends at the requested colour (#163)', () => {
+    const l = rgbwLight();
+    l.report(30);
+    l.report(200);
+    assert.equal(l.write('currentSaturation', 254), 30, 'back from white: the last real hue, not 200');
+    assert.equal(l.write('currentHue', 85), 67);
+});
+
+test('HM-LC-RGBW-WM: a saturation below 10 % writes white, a colour temperature is white too', () => {
+    const l = rgbwLight();
+    l.report(100);
+    assert.equal(l.write('currentSaturation', 25), 200, '9.8 %');
+    assert.equal(l.write('currentHue', 85), 200, 'a hue alone while white stays white (Matter: saturation 0)');
+    assert.equal(l.write('currentSaturation', 26), 67, '10.2 %: the hue chosen meanwhile');
+    assert.equal(l.write('colorTemperatureMireds', 370), 200);
+    assert.equal(l.write('currentSaturation', 254), 67, 'the hue survives a colour temperature');
+});
+
+test('HM-LC-RGBW-WM: without any report the first colour is written as chosen', () => {
+    const l = rgbwLight();
+    assert.equal(l.write('currentHue', 127), convert.hueToRgbwColor(127));
+    const fresh = rgbwLight();
+    assert.equal(fresh.write('currentSaturation', 254), 0, 'no hue known: red');
+});

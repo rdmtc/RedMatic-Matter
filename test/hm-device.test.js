@@ -388,3 +388,82 @@ test('a write without a resolved datapoint is skipped and logged once', async ()
     );
     assert.equal(s.logs.filter((l) => l.includes('no datapoint to write')).length, 1);
 });
+
+test('HM-LC-RGBW-WM: after white, a colour from the controller is written as one COLOR in either order (#163)', async () => {
+    const s = await setup('HM-LC-RGBW-WM');
+    const light = s.device(1);
+    assert.equal(light.typeKey, 'extendedColorLight');
+    assert.equal(s.hm.devices.length, 1);
+    const colorDp = `BidCos-RF.${s.address}:2.COLOR`;
+    const colors = () => s.ccu.setCalls.filter((c) => c.datapoint === 'COLOR').map((c) => [c.channel, c.value]);
+
+    s.ccu.emitValue(`BidCos-RF.${s.address}:1.LEVEL`, 1);
+    s.ccu.emitValue(colorDp, 30);
+    await tick(150);
+    assert.equal(light.state.colorControl.currentSaturation, 254);
+    s.ccu.emitValue(colorDp, 200);
+    await tick(150);
+    assert.equal(light.state.colorControl.currentSaturation, 0, 'white');
+    assert.equal(light.state.colorControl.currentHue, 38, 'the last real hue stays');
+    assert.equal(s.ccu.setCalls.length, 0, 'CCU events never write back');
+
+    // hue then saturation (green, 120°)
+    remoteWrite(light, 'colorControl', 'currentHue', 85);
+    remoteWrite(light, 'colorControl', 'currentSaturation', 254);
+    await tick(500);
+    assert.deepEqual(colors(), [[s.address + ':2', 67]], 'one write, the colour and not 200');
+
+    // white again, then saturation then hue (blue, 240°)
+    s.ccu.setCalls.length = 0;
+    s.ccu.emitValue(colorDp, 200);
+    await tick(150);
+    remoteWrite(light, 'colorControl', 'currentSaturation', 254);
+    remoteWrite(light, 'colorControl', 'currentHue', 169);
+    await tick(500);
+    assert.deepEqual(colors(), [[s.address + ':2', 132]]);
+
+    // white from the controller
+    s.ccu.setCalls.length = 0;
+    remoteWrite(light, 'colorControl', 'currentSaturation', 0);
+    await tick(500);
+    assert.deepEqual(colors(), [[s.address + ':2', 200]]);
+});
+
+test('HM-LC-RGBW-WM: moveToHueAndSaturation after white is one COLOR write of that colour', async () => {
+    const s = await setup('HM-LC-RGBW-WM');
+    const light = s.device(1);
+    // colour commands are ignored while the light is off (Matter's executeIfOff)
+    s.ccu.emitValue(`BidCos-RF.${s.address}:1.LEVEL`, 1);
+    s.ccu.emitValue(`BidCos-RF.${s.address}:2.COLOR`, 200);
+    await tick(150);
+
+    // the command runs on the real endpoint; its attribute changes are replayed
+    // as a controller's (a test cannot open a remote session), in matter.js's order
+    const changes = [];
+    const events = light.endpoint.events.colorControl;
+    const onHue = (value) => changes.push(['currentHue', value]);
+    const onSaturation = (value) => changes.push(['currentSaturation', value]);
+    events.currentHue$Changed.on(onHue);
+    events.currentSaturation$Changed.on(onSaturation);
+    await light.endpoint.act((agent) =>
+        agent.colorControl.moveToHueAndSaturation({
+            hue: 85,
+            saturation: 254,
+            transitionTime: 0,
+            optionsMask: {},
+            optionsOverride: {},
+        }),
+    );
+    events.currentHue$Changed.off(onHue);
+    events.currentSaturation$Changed.off(onSaturation);
+    assert.deepEqual(changes.map(([attribute]) => attribute).sort(), ['currentHue', 'currentSaturation']);
+    for (const [attribute, value] of changes) {
+        remoteWrite(light, 'colorControl', attribute, value);
+    }
+
+    await tick(500);
+    assert.deepEqual(
+        s.ccu.setCalls.filter((c) => c.datapoint === 'COLOR').map((c) => [c.channel, c.value]),
+        [[s.address + ':2', 67]],
+    );
+});

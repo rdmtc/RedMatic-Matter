@@ -93,6 +93,13 @@ match a known role. Devices without a Matter equivalent are listed greyed
 out with their channel types — please open an issue, ideally with an
 excerpt of the device description (`getParamsetDescription`).
 
+The classic RGBW controller **HM-LC-RGBW-WM** (and its homebrew twin
+HB-UNI-RGB-LED-CTRL) appears as one colour light: channel 1 gives on/off and
+brightness, channel 2 the colour. The device knows a hue or white, no
+saturation: a saturation below 10 % and any colour temperature switch to
+white, anything else to the hue chosen last. The colour programs of channel 3
+are left out.
+
 What each controller renders (Apple Home for example shows no pressure and
 flow sensors and no valves) will be recorded in `device-support.md` after
 the hardware verification.

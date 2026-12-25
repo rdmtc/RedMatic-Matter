@@ -144,7 +144,7 @@
   },
   "HB-UNI-RGB-LED-CTRL": {
     "endpoints": [
-      "1:dimmableLight"
+      "1:extendedColorLight"
     ],
     "options": [],
     "unsupported": []
@@ -726,7 +726,7 @@
   },
   "HM-LC-RGBW-WM": {
     "endpoints": [
-      "1:dimmableLight"
+      "1:extendedColorLight"
     ],
     "options": [],
     "unsupported": []
